@@ -7,7 +7,8 @@ import { detect, processPage, processPreview, warmup } from './scan/cv.js';
 
 const $app = document.getElementById('app');
 // append ignoring null/false (conditional content)
-const put = (...xs) => main.append(...xs.flat(Infinity).filter((x) => x != null && x !== false));
+let renderTarget = null; // screens are built off-screen, then swapped in (no flicker)
+const put = (...xs) => (renderTarget || main).append(...xs.flat(Infinity).filter((x) => x != null && x !== false));
 let cleanup = null;
 
 // ---------------------------------------------------------------- boot & pairing
@@ -21,10 +22,12 @@ async function boot() {
   }
   if (!auth.get()) return notPaired();
   await S.loadCached();
+  document.body.append(camInput, galInput);
   S.onChange((what) => {
     if (what === 'unpaired') { toast('This phone was removed from the office PC.', 'error', 6000); auth.clear(); notPaired(); return; }
+    if (what === 'catalog') people.prune();
     renderBar();
-    if (what === 'catalog' || what === 'offline' || what === 'outbox') route(true);
+    if (what === 'catalog' || what === 'offline' || what === 'outbox') { clearTimeout(softTimer); softTimer = setTimeout(() => route(true), what === 'outbox' ? 700 : 50); }
   });
   window.addEventListener('hashchange', () => route());
   if (!location.hash) location.hash = '#/home';
@@ -86,18 +89,25 @@ function renderNav() {
   }
 }
 
-let scanState = null; // pages being scanned survive navigation
+let routeToken = null;
+let softTimer = null;
 async function route(soft = false) {
   if (!auth.get()) return;
   shell();
   const [, name = 'home', id] = location.hash.split('/');
-  if (soft && name === 'scan') return; // never re-render the scanner under the user's fingers
-  const keepScroll = soft ? main.scrollTop : 0;
-  cleanup?.(); cleanup = null;
-  main.innerHTML = '';
-  const views = { home, person, doc, scan, outbox, settings };
-  try { cleanup = (await (views[name] || home)(id)) || null; } catch (e) { put(h('div', { class: 'banner err' }, e.message)); }
-  if (soft) main.scrollTop = keepScroll;
+  if (soft && name === 'capture') return; // never re-render the scanner under the user's fingers
+  const keepScroll = soft ? document.scrollingElement.scrollTop : 0;
+  const token = (routeToken = {});
+  const box = document.createElement('div');
+  renderTarget = box;
+  const views = { home, person, doc, scan: scanPick, capture, outbox, settings };
+  let undo = null;
+  try { undo = (await (views[name] || home)(id)) || null; } catch (e) { box.append(h('div', { class: 'banner err' }, e.message)); }
+  if (token !== routeToken) { undo?.(); return; } // a newer navigation won
+  renderTarget = null;
+  cleanup?.(); cleanup = undo;
+  main.replaceChildren(box);
+  if (soft) document.scrollingElement.scrollTop = keepScroll; else window.scrollTo(0, 0);
 }
 
 function thumbImg(page) {
@@ -128,7 +138,8 @@ async function home() {
       return;
     }
     const cols = [...cat.collections].sort((a, b) => a.name.localeCompare(b.name));
-    if (!cols.length) list.append(h('div', { class: 'empty' }, h('p', {}, 'No people yet. Tap Scan to add the first document.')));
+    for (const p of people.all()) list.append(h('a', { class: 'mrow', href: `#/person/${p.key}` }, h('span', { class: 'avatar' }, fmt.initials(p.name)), h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'small muted' }, 'New · waiting for office PC')), icon('chevR')));
+    if (!cols.length && !people.all().length) list.append(h('div', { class: 'empty' }, h('p', {}, 'No people yet. Tap “New person” to start.')));
     for (const c of cols) {
       const docs = cat.documents.filter((d) => d.collectionId === c.id);
       const cover = docs.find((d) => d.pages.length)?.pages[0];
@@ -136,7 +147,10 @@ async function home() {
     }
   };
   q.addEventListener('input', () => { search = q.value; draw(); });
-  put(h('div', { class: 'mpad col' }, q, h('button', { class: 'btn primary lg block', onclick: () => { location.hash = '#/scan'; } }, icon('camera'), 'Scan a document')),
+  people.prune();
+  put(h('div', { class: 'mpad col' }, q, h('div', { class: 'row' },
+      h('button', { class: 'btn lg grow', id: 'newPerson', onclick: newPerson }, icon('plus'), 'New person'),
+      h('button', { class: 'btn primary lg grow', onclick: () => { location.hash = '#/scan'; } }, icon('camera'), 'Scan'))),
     h('h3', { class: 'msec' }, search ? 'Results' : 'People & collections'), list);
   draw();
 }
@@ -149,17 +163,31 @@ function docRow(d, showPerson) {
 
 async function person(id) {
   if (needCatalog()) return;
-  const c = S.findCol(id);
-  if (!c) { put(h('div', { class: 'empty' }, 'Not found (it may have been deleted on the PC).')); return; }
-  const docs = S.state.catalog.documents.filter((d) => d.collectionId === c.id).sort((a, b) => b.updatedAt - a.updatedAt);
-  const off = S.offline.get().people.includes(c.id);
+  let c = S.findCol(id);
+  let pending = null;
+  if (!c) {
+    pending = people.find(id);
+    const real = pending && colByName(pending.name);
+    if (real) { people.prune(); location.replace(`#/person/${real.id}`); return; }
+    if (!pending) { put(h('div', { class: 'empty' }, 'Not found (it may have been deleted on the PC).')); return; }
+  }
+  const name = c ? c.name : pending.name;
+  const target = c ? { colId: c.id, colName: c.name } : { key: pending.key, colName: pending.name };
+  const docs = c ? S.state.catalog.documents.filter((d) => d.collectionId === c.id).sort((a, b) => b.createdAt - a.createdAt) : [];
+  const waiting = await pendingFor(c?.id, name);
+  const off = c && S.offline.get().people.includes(c.id);
+  const more = h('button', { class: 'btn icon' }, icon('more'));
+  more.addEventListener('click', () => menu(more, [
+    { label: 'Import from gallery', icon: 'image', onClick: () => startScan(target, true) },
+    c ? { label: off ? 'Stop keeping offline' : 'Keep all offline', icon: 'download', onClick: () => S.offline.togglePerson(c.id) } : null,
+  ]));
   put(
-    h('div', { class: 'mhead' }, h('a', { href: '#/home', class: 'btn ghost icon' }, icon('chevL')), h('h2', {}, c.name)),
-    h('div', { class: 'mpad row wrap' },
-      h('button', { class: 'btn primary', onclick: () => { scanState = null; location.hash = `#/scan/c${c.id}`; } }, icon('camera'), 'Scan for this person'),
-      h('button', { class: `btn ${off ? 'active' : ''}`, onclick: () => S.offline.togglePerson(c.id) }, icon('download'), off ? 'Offline ✓' : 'Keep offline')),
-    c.notes ? h('p', { class: 'mpad-x muted small' }, c.notes) : null,
-    h('div', { class: 'mlist' }, docs.length ? docs.map((d) => docRow(d)) : h('div', { class: 'empty' }, 'No documents yet.')));
+    h('div', { class: 'mhead' }, h('a', { href: '#/home', class: 'btn ghost icon' }, icon('chevL')), h('div', { class: 'grow' }, h('h2', {}, name),
+      h('div', { class: 'small muted' }, pending ? 'New · waiting for office PC' : `${fmt.plural(docs.length, 'document')}${off ? ' · offline' : ''}`)), more),
+    c?.notes ? h('p', { class: 'mpad-x muted small' }, c.notes) : null,
+    h('div', { class: 'mlist' }, waiting.map(pendingRow), docs.map((d) => docRow(d)),
+      !docs.length && !waiting.length ? h('div', { class: 'empty' }, h('p', {}, 'No documents yet.'), h('p', { class: 'small' }, 'Tap Scan, take a photo, crop, Done — then scan the next one.')) : null),
+    h('button', { class: 'fab', id: 'scanFab', onclick: () => startScan(target) }, icon('camera'), 'Scan'));
 }
 
 async function doc(id) {
@@ -185,7 +213,7 @@ async function doc(id) {
       h('button', { class: 'btn primary', disabled: !d.pages.length, onclick: (e) => openPdf(d, e.currentTarget) }, icon('file'), 'Open PDF'),
       h('button', { class: 'btn', disabled: !d.pages.length, onclick: (e) => openPdf(d, e.currentTarget, true) }, icon('share'), 'Share'),
       h('button', { class: `btn ${S.offline.isDoc(d) ? 'active' : ''}`, onclick: () => S.offline.toggleDoc(d.id) }, icon('download'), S.offline.isDoc(d) ? 'Offline ✓' : 'Keep offline'),
-      h('button', { class: 'btn', onclick: () => { scanState = null; location.hash = `#/scan/d${d.id}`; } }, icon('plus'), 'Add pages')),
+      h('button', { class: 'btn', onclick: () => startScan({ docId: d.id, docTitle: d.title, colId: d.collectionId, colName: c?.name || '' }) }, icon('plus'), 'Add pages')),
     status,
     (d.tags || []).length ? h('div', { class: 'mpad-x badges' }, d.tags.map((t) => h('span', { class: 'badge tag' }, t))) : null,
     d.notes ? h('p', { class: 'mpad-x small' }, d.notes) : null,
@@ -233,94 +261,202 @@ async function viewPage(d, i) {
   } catch (e) { msg.textContent = `Showing preview only — ${e.message}`; }
 }
 
-// ---------------------------------------------------------------- scan
-async function scan(target = '') {
+// ---------------------------------------------------------------- people created on the phone (until the PC confirms)
+const people = {
+  raw() { try { return JSON.parse(localStorage.getItem('ss.people') || '[]'); } catch { return []; } },
+  all() { return people.raw().filter((p) => !p.resolved); },
+  save(list) { localStorage.setItem('ss.people', JSON.stringify(list)); },
+  add(name) { const p = { key: `p${Date.now().toString(36)}`, name, created: Date.now() }; people.save([...people.raw(), p]); return p; },
+  find(key) { return people.raw().find((p) => p.key === key); },
+  /** mark names the PC already has as resolved (kept so old links still redirect) */
+  prune() {
+    const cat = S.state.catalog; if (!cat) return;
+    const known = new Set(cat.collections.map((c) => c.name.toLowerCase()));
+    let changed = false;
+    const list = people.raw().map((p) => { if (!p.resolved && known.has(p.name.toLowerCase())) { changed = true; return { ...p, resolved: true }; } return p; })
+      .filter((p) => !p.resolved || Date.now() - p.created < 30 * 864e5);
+    if (changed) people.save(list);
+  },
+};
+const colByName = (name) => S.state.catalog?.collections.find((c) => c.name.toLowerCase() === String(name).toLowerCase());
+
+async function newPerson() {
+  const name = (await promptDialog('New person', 'Name', '', { placeholder: 'e.g. Muhammad Ali', okLabel: 'Create' }))?.trim();
+  if (!name) return;
+  const existing = colByName(name) || people.all().find((p) => p.name.toLowerCase() === name.toLowerCase());
+  if (existing) { location.hash = `#/person/${existing.id ?? existing.key}`; return; }
+  const p = people.add(name);
+  S.queue({ kind: 'collection', title: `New person “${name}”`, meta: { op: 'collection', name, kind: 'person' }, pages: [] });
+  location.hash = `#/person/${p.key}`;
+}
+
+// ---------------------------------------------------------------- capture session (CamScanner-style)
+// target: { colId?, colName, docId?, docTitle? }
+const camInput = h('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'hidden' });
+const galInput = h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'hidden' });
+let session = null;
+let lastTarget = null;
+
+/** Must be called directly from a tap (browsers only open the camera on a user gesture). */
+function startScan(target, fromGallery = false) {
   warmup().catch(() => {});
-  const cat = S.state.catalog;
-  if (!scanState || scanState.target !== target) scanState = { target, pages: [] };
-  const pages = scanState.pages;
-  const tDoc = target.startsWith('d') ? S.findDoc(target.slice(1)) : null;
-  const tCol = target.startsWith('c') ? S.findCol(target.slice(1)) : tDoc ? S.findCol(tDoc.collectionId) : null;
-  const cam = h('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'hidden' });
-  const gal = h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'hidden' });
-  const list = h('div', { class: 'mpages' });
-  const send = h('button', { class: 'btn primary lg block', id: 'sendScan' }, icon('upload'), 'Save to office PC');
+  session = { target, pages: [], busy: 0 };
+  lastTarget = target;
+  (fromGallery ? galInput : camInput).click();
+}
+function addPhoto(fromGallery = false) { (fromGallery ? galInput : camInput).click(); }
+
+async function onPhotos(files) {
+  if (!session) return;
+  const imgs = [...files].filter((f) => /^image\//.test(f.type));
+  if (!imgs.length) return;
+  if (!location.hash.startsWith('#/capture')) location.hash = '#/capture';
   const filter = localStorage.getItem('ss.filter') || 'enhance';
+  let first = -1;
+  for (const f of imgs) {
+    const p = { blob: f, params: defaultParams(filter), preview: null, busy: true };
+    session.pages.push(p);
+    if (first < 0) first = session.pages.length - 1;
+    session.busy++; renderCapture();
+    try {
+      const det = await detect(await createImageBitmap(f));
+      if (det && det.confidence > 0.3) p.params.quad = det.quad;
+      await refreshPreview(p);
+    } catch (e) { toast(`Could not read photo: ${e.message}`, 'error'); session.pages.splice(session.pages.indexOf(p), 1); }
+    p.busy = false; session.busy--; renderCapture();
+  }
+  // straight into crop & filter for the new photo, like CamScanner
+  if (session.pages.length) editPage(Math.min(first, session.pages.length - 1));
+}
+camInput.addEventListener('change', () => { const f = [...camInput.files]; camInput.value = ''; onPhotos(f); });
+galInput.addEventListener('change', () => { const f = [...galInput.files]; galInput.value = ''; onPhotos(f); });
 
-  async function add(files) {
-    for (const f of files) {
-      if (!/^image\//.test(f.type)) continue;
-      const p = { blob: f, params: defaultParams(filter), preview: null, busy: true };
-      pages.push(p); draw();
-      try {
-        const bmp = await createImageBitmap(f);
-        const det = await detect(bmp);
-        if (det && det.confidence > 0.3) p.params.quad = det.quad;
-        await refreshPreview(p);
-      } catch (e) { toast(`Could not read photo: ${e.message}`, 'error'); pages.splice(pages.indexOf(p), 1); }
-      p.busy = false; draw();
+async function refreshPreview(p) { const r = await processPreview(p.blob, p.params, 500); if (p.preview) URL.revokeObjectURL(p.preview); p.preview = r.url; }
+
+async function editPage(i) {
+  if (!session) return;
+  const res = await openEditor(session.pages, i, {
+    title: 'Crop & filter',
+    actions: [
+      { id: 'add', label: 'Page', icon: 'plus', run: () => addPhoto() },
+      { id: 'done', label: 'Done', icon: 'check', primary: true },
+    ],
+  });
+  for (const p of session?.pages || []) await refreshPreview(p).catch(() => {});
+  renderCapture();
+  if (res === 'done') finishScan();
+}
+
+function autoTitle() {
+  const d = new Date(); const p = (n) => String(n).padStart(2, '0');
+  return `Scan ${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()} ${p(d.getHours())}.${p(d.getMinutes())}.${p(d.getSeconds())}`;
+}
+
+async function finishScan() {
+  if (!session || !session.pages.length || session.saving) return;
+  if (session.busy) { toast('Still processing the photo…', 'info', 1500); return; }
+  session.saving = true;
+  const s = session;
+  const wait = modal({ title: 'Saving…', body: h('div', { class: 'col center' }, h('span', { class: 'spinner' }), h('div', { class: 'small muted', id: 'saveMsg' }, 'Preparing pages')), dismissable: false });
+  try {
+    const out = [];
+    for (let i = 0; i < s.pages.length; i++) {
+      const m = document.getElementById('saveMsg'); if (m) m.textContent = `Preparing page ${i + 1} of ${s.pages.length}`;
+      const r = await processPage(s.pages[i].blob, s.pages[i].params, { maxDim: 3200, quality: 0.9 });
+      out.push(new Blob([r.bytes], { type: 'image/jpeg' }));
     }
+    const t = s.target;
+    await S.ops.scan({
+      collection: t.docId ? null : t.colId ? { id: t.colId, name: t.colName } : { name: t.colName },
+      document: t.docId ? { id: t.docId, title: t.docTitle } : { title: autoTitle(), docType: 'Other' },
+      pages: out,
+      person: t.colName,
+    });
+    s.pages.forEach((p) => p.preview && URL.revokeObjectURL(p.preview));
+    session = null;
+  } catch (e) {
+    s.saving = false;
+    wait.close();
+    toast(e.message, 'error', 6000);
+    return;
   }
-  async function refreshPreview(p) { const r = await processPreview(p.blob, p.params, 500); if (p.preview) URL.revokeObjectURL(p.preview); p.preview = r.url; }
-  function draw() {
-    list.innerHTML = '';
-    pages.forEach((p, i) => list.append(h('div', { class: 'mpage' },
-      h('div', { class: 'pv' }, p.preview ? h('img', { src: p.preview }) : h('span', { class: 'spinner' })),
-      h('div', { class: 'grow small' }, h('b', {}, `Page ${i + 1}`), p.busy ? ' processing…' : ''),
-      h('button', { class: 'btn icon sm', disabled: i === 0, onclick: () => { [pages[i - 1], pages[i]] = [pages[i], pages[i - 1]]; draw(); } }, icon('chevL')),
-      h('button', { class: 'btn icon sm', onclick: async () => { await openEditor(pages, i, { title: 'Crop & enhance' }); for (const q of pages) await refreshPreview(q); draw(); } }, icon('crop')),
-      h('button', { class: 'btn icon sm', onclick: () => { pages.splice(i, 1); draw(); } }, icon('trash')))));
-    send.disabled = !pages.length || pages.some((p) => p.busy);
-    send.classList.toggle('hidden', !pages.length);
-  }
-  cam.addEventListener('change', () => { add([...cam.files]); cam.value = ''; });
-  gal.addEventListener('change', () => { add([...gal.files]); gal.value = ''; });
-  send.addEventListener('click', () => saveDialog());
+  wait.close();
+  const back = s.target.docId ? `#/doc/${s.target.docId}` : `#/person/${s.target.colId || s.target.key}`;
+  modal({
+    title: '✓ Saved',
+    body: h('div', { class: 'col' }, h('div', {}, s.target.docId ? `Pages added to “${s.target.docTitle}”.` : `New document for ${s.target.colName}.`),
+      h('div', { class: 'small muted' }, 'It uploads to your office PC in the background. You can rename it later.')),
+    dismissable: false,
+    actions: [
+      { label: 'Close', onClick: () => { location.hash = back; } },
+      ...(s.target.docId ? [] : [{ label: 'Scan next', primary: true, onClick: () => { location.hash = back; startScan(s.target); } }]),
+    ],
+  });
+}
 
-  async function saveDialog() {
-    const cols = [...(cat?.collections || [])].sort((a, b) => a.name.localeCompare(b.name));
-    const colSel = h('select', { class: 'input' }, h('option', { value: 'new' }, '＋ New person…'), cols.map((c) => h('option', { value: c.id, selected: tCol?.id === c.id }, c.name)));
-    const newName = h('input', { class: 'input', placeholder: 'Person name' });
-    const title = h('input', { class: 'input', placeholder: 'e.g. CNIC, Passport', list: 'mtypes' });
-    const types = cat?.docTypes || ['Other'];
-    const type = h('select', { class: 'input' }, types.map((t) => h('option', { value: t, selected: t === 'Other' }, t)));
-    title.addEventListener('input', () => { const t = types.find((x) => x.toLowerCase() === title.value.trim().toLowerCase()); if (t) type.value = t; });
-    const sync = () => newName.parentElement.classList.toggle('hidden', colSel.value !== 'new');
-    colSel.addEventListener('change', sync);
-    const body = tDoc
-      ? h('div', {}, `Add ${fmt.plural(pages.length, 'page')} to “${tDoc.title}” (${tCol?.name || ''}).`)
-      : h('div', { class: 'col' }, h('label', { class: 'field' }, 'Person / collection', colSel), h('label', { class: 'field' }, 'New person name', newName), h('label', { class: 'field' }, 'Document title', title), h('label', { class: 'field' }, 'Type', type), h('datalist', { id: 'mtypes' }, types.map((t) => h('option', { value: t }))));
-    if (!tDoc) setTimeout(sync);
-    modal({ title: 'Save to office PC', body, actions: [{ label: 'Cancel' }, { label: 'Save', primary: true, onClick: async () => {
-      if (!tDoc && colSel.value === 'new' && !newName.value.trim()) { toast('Enter the person’s name', 'error'); return false; }
-      if (!tDoc && !title.value.trim()) { toast('Enter a document title', 'error'); return false; }
-      const out = [];
-      for (let i = 0; i < pages.length; i++) {
-        toast(`Preparing page ${i + 1}/${pages.length}…`, 'info', 1200);
-        const r = await processPage(pages[i].blob, pages[i].params, { maxDim: 3200, quality: 0.9 });
-        out.push(new Blob([r.bytes], { type: 'image/jpeg' }));
-      }
-      await S.ops.scan({
-        collection: tDoc ? null : colSel.value === 'new' ? { name: newName.value.trim() } : { id: Number(colSel.value) },
-        document: tDoc ? { id: tDoc.id, title: tDoc.title } : { title: title.value.trim(), docType: type.value },
-        pages: out,
-      });
-      pages.forEach((p) => p.preview && URL.revokeObjectURL(p.preview));
-      scanState = null;
-      toast('Saved to the outbox — uploading to your PC', 'success');
-      location.hash = '#/outbox';
-    } }] });
-  }
+async function discardScan() {
+  if (session?.pages.length && !(await confirmDialog('Discard this scan?', `${fmt.plural(session.pages.length, 'page')} will be thrown away.`, { okLabel: 'Discard', danger: true }))) return;
+  const t = session?.target || lastTarget;
+  session?.pages.forEach((p) => p.preview && URL.revokeObjectURL(p.preview));
+  session = null;
+  location.hash = t ? (t.docId ? `#/doc/${t.docId}` : `#/person/${t.colId || t.key}`) : '#/home';
+}
 
-  put(
-    h('div', { class: 'mhead' }, h('h2', {}, tDoc ? `Add pages · ${tDoc.title}` : tCol ? `Scan for ${tCol.name}` : 'Scan')),
-    h('div', { class: 'mpad col' },
-      h('button', { class: 'btn primary lg block', id: 'takePhoto', onclick: () => cam.click() }, icon('camera'), 'Take photo'),
-      h('button', { class: 'btn block', onclick: () => gal.click() }, icon('image'), 'Choose from gallery'),
-      h('div', { class: 'small muted' }, 'Hold the phone above the document. Edges are found automatically; tap ✂ to adjust the crop or filter.'),
-      cam, gal),
-    list, h('div', { class: 'mpad' }, send));
-  draw();
+let captureBox = null;
+function renderCapture() {
+  if (!captureBox || !session) return;
+  const s = session;
+  captureBox.innerHTML = '';
+  captureBox.append(
+    h('div', { class: 'mhead' }, h('button', { class: 'btn ghost icon', onclick: discardScan, title: 'Discard' }, icon('x')),
+      h('div', { class: 'grow' }, h('h2', {}, s.target.docId ? s.target.docTitle : s.target.colName), h('div', { class: 'small muted' }, s.target.docId ? 'Adding pages' : 'New document'))),
+    h('div', { class: 'mgrid' }, s.pages.map((p, i) => h('div', { class: 'mthumb', onclick: () => !p.busy && editPage(i) },
+      p.preview ? h('img', { src: p.preview }) : h('span', { class: 'spinner' }), h('span', { class: 'n' }, i + 1))),
+    !s.pages.length ? h('div', { class: 'empty' }, 'Take a photo of the document.') : null),
+    h('div', { class: 'capbar' },
+      h('button', { class: 'btn', onclick: () => addPhoto(true) }, icon('image'), 'Gallery'),
+      h('button', { class: 'btn', id: 'capAdd', onclick: () => addPhoto() }, icon('camera'), s.pages.length ? '+ Page' : 'Camera'),
+      h('button', { class: 'btn primary', id: 'capDone', disabled: !s.pages.length || s.busy > 0, onclick: finishScan }, icon('check'), 'Done')));
+}
+
+async function capture() {
+  if (!session) { location.hash = lastTarget ? `#/person/${lastTarget.colId || lastTarget.key}` : '#/home'; return; }
+  const box = h('div');
+  captureBox = box;
+  put(box);
+  renderCapture();
+  return () => { if (captureBox === box) captureBox = null; };
+}
+
+// pick who to scan for (Scan tab)
+async function scanPick() {
+  if (needCatalog()) return;
+  people.prune();
+  const cols = [...S.state.catalog.collections].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const row = (label, sub, target, extra) => h('button', { class: 'mrow mrow-btn', onclick: () => startScan(target) }, h('span', { class: 'avatar' }, fmt.initials(label)), h('div', { class: 'grow' }, h('b', {}, label), sub ? h('div', { class: 'small muted' }, sub) : null), extra || icon('camera'));
+  put(h('div', { class: 'mhead' }, h('h2', {}, 'Scan for…')),
+    h('div', { class: 'mpad' }, h('button', { class: 'btn primary lg block', onclick: newPerson }, icon('plus'), 'New person')),
+    h('h3', { class: 'msec' }, 'Tap a person to open the camera'),
+    h('div', { class: 'mlist' },
+      people.all().map((p) => row(p.name, 'Waiting for PC', { key: p.key, colName: p.name })),
+      cols.map((c) => row(c.name, fmt.plural(S.state.catalog.documents.filter((d) => d.collectionId === c.id).length, 'document'), { colId: c.id, colName: c.name })),
+      !cols.length && !people.all().length ? h('div', { class: 'empty' }, 'Create a person first.') : null));
+}
+
+/** Scans waiting in the outbox for this person (shown before the PC has saved them). */
+async function pendingFor(colId, name) {
+  const items = await S.outboxAll();
+  const known = new Set((S.state.catalog?.documents || []).map((d) => d.id));
+  return items.filter((it) => it.kind === 'scan' && !it.meta.document?.id
+    && ((colId && it.meta.collection?.id === colId) || (name && (it.meta.collection?.name || '').toLowerCase() === name.toLowerCase()))
+    && !(it.status === 'done' && known.has(it.result?.documentId)));
+}
+const statusLabel = { queued: '⏳ Waiting for internet', uploading: '⬆ Uploading', sent: '📨 Waiting for office PC', done: '✅ Saved on PC', error: '⚠ Failed — see Sent' };
+function pendingRow(it) {
+  const img = h('img', { alt: '' });
+  if (it.pages?.[0]) { const u = URL.createObjectURL(it.pages[0]); img.src = u; setTimeout(() => URL.revokeObjectURL(u), 30000); }
+  return h('a', { class: 'mrow', href: '#/outbox' }, h('div', { class: 'mthumb' }, img), h('div', { class: 'grow' }, h('b', {}, it.meta.document?.title || 'Scan'),
+    h('div', { class: 'small' }, statusLabel[it.status] || it.status, it.status === 'uploading' ? ` ${Math.round((it.progress || 0) * 100)}%` : '')));
 }
 
 // ---------------------------------------------------------------- outbox

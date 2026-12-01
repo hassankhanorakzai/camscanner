@@ -131,43 +131,60 @@ async function startMaria() {
     assert.equal(fs.readFileSync(pdfPath).subarray(0, 5).toString(), '%PDF-');
     log('phone fetched the PDF from the PC through the portal');
 
-    // ---- phone scans a new document for a new person
-    await phone.click('.mnav a:has-text("Scan")');
-    await phone.setInputFiles('input[capture]', path.join(FIX, 'cert_photo.jpg'));
-    await phone.waitForFunction(() => document.querySelector('.mpage .pv img'), null, { timeout: 90000 });
-    await phone.waitForFunction(() => !document.querySelector('#sendScan').disabled, null, { timeout: 60000 });
-    await shot(phone, 'phone-scan');
-    await phone.click('.mpage button:has(svg) >> nth=1'); // crop editor
-    await phone.waitForSelector('.editor canvas.crop');
-    await phone.waitForFunction(() => document.querySelector('.editor img.result')?.naturalWidth > 0, null, { timeout: 60000 });
-    await shot(phone, 'phone-editor');
-    await phone.click('.ed-tools button:has-text("Done")');
-    await phone.waitForFunction(() => !document.querySelector('#sendScan').disabled, null, { timeout: 60000 });
-    await phone.click('#sendScan');
-    await phone.selectOption('.modal select >> nth=0', 'new');
-    await phone.fill('input[placeholder="Person name"]', 'Sara Malik');
-    await phone.fill('input[placeholder="e.g. CNIC, Passport"]', 'Experience Certificate');
-    await phone.click('.modal-foot button:has-text("Save")');
-    await phone.waitForSelector('text=Saved on PC', { timeout: 90000 });
-    await shot(phone, 'phone-outbox');
-    const libRoot = path.join(BASE, 'SmartScan', 'Users', 'User_001_ali', 'Documents', 'Sara_Malik', 'Experience_Certificate');
-    assert.ok(fs.existsSync(path.join(libRoot, 'Experience_Certificate.pdf')), 'phone scan saved as JPG+PDF on the PC drive');
+    // ---- CamScanner-style flow: new person → Scan → crop/filter → Done → Scan next → + Page → Done
+    const snap = async (trigger, file) => { const fc = phone.waitForEvent('filechooser'); await trigger(); await (await fc).setFiles(path.join(FIX, file)); };
+    const editorReady = () => phone.waitForFunction(() => document.querySelector('.editor img.result')?.naturalWidth > 0, null, { timeout: 90000 });
+    await phone.click('.mnav a:has-text("Library")');
+    await phone.click('#newPerson');
+    await phone.fill('.modal input.input', 'Sara Malik');
+    await phone.click('.modal-foot button:has-text("Create")');
+    await phone.waitForSelector('#scanFab');
+    await shot(phone, 'phone-new-person');
+    // document 1: one page
+    await snap(() => phone.click('#scanFab'), 'cert_photo.jpg');
+    await editorReady();
+    await shot(phone, 'phone-crop');
+    await phone.click('#ed-done');
+    await phone.waitForSelector('.modal-head:has-text("Saved")', { timeout: 90000 });
+    await shot(phone, 'phone-saved');
+    // document 2: "Scan next" straight away, two pages via "+ Page"
+    await snap(() => phone.click('.modal-foot button:has-text("Scan next")'), 'card_photo.jpg');
+    await editorReady();
+    await snap(() => phone.click('#ed-add'), 'receipt.jpg');
+    await phone.waitForFunction(() => document.querySelectorAll('.mgrid .mthumb img').length === 2, null, { timeout: 90000 });
+    await editorReady();
+    await phone.click('#ed-done');
+    await phone.waitForSelector('.modal-head:has-text("Saved")', { timeout: 90000 });
+    await phone.click('.modal-foot button:has-text("Close")');
+    await phone.waitForSelector('#scanFab');
+    await shot(phone, 'phone-person-pending');
+    log('phone: new person, scan → crop → Done → Scan next → + Page → Done, no forms to fill');
+
+    const personDir = path.join(BASE, 'SmartScan', 'Users', 'User_001_ali', 'Documents', 'Sara_Malik');
+    await until(() => fs.existsSync(personDir) && fs.readdirSync(personDir).filter((f) => fs.readdirSync(path.join(personDir, f)).some((x) => x.endsWith('.pdf'))).length === 2, 120000, 'both documents saved on PC');
+    const docsOnPc = fs.readdirSync(personDir).sort();
+    const pageCounts = docsOnPc.map((f) => fs.readdirSync(path.join(personDir, f)).filter((x) => x.endsWith('.jpg')).length).sort();
+    assert.deepEqual(pageCounts, [1, 2]);
+    console.log(`    on PC: Documents/Sara_Malik/{${docsOnPc.join(', ')}}`);
     const { imageInfo } = require('../../src/main/images');
-    const info = imageInfo(fs.readFileSync(path.join(libRoot, 'Experience_Certificate_Page_01.jpg')));
+    const certDir = docsOnPc.find((f) => fs.readdirSync(path.join(personDir, f)).filter((x) => x.endsWith('.jpg')).length === 1);
+    const jpg = fs.readdirSync(path.join(personDir, certDir)).find((x) => x.endsWith('.jpg'));
+    const info = imageInfo(fs.readFileSync(path.join(personDir, certDir, jpg)));
     console.log(`    phone-cropped certificate: ${info.width}x${info.height} ratio ${(info.width / info.height).toFixed(3)} (true 0.707)`);
     assert.ok(Math.abs(info.width / info.height - 0.707) < 0.05, 'auto-crop on the phone kept proportions');
-    log('phone scan (auto-cropped on the phone) saved into the PC library as real files');
+    log('both documents saved under the new person on the PC drive as JPG + PDF');
+
+    // the phone list switches from "waiting" to the real documents
+    await until(async () => (await phone.$$('.mrow:has-text("Scan ")')).length === 2 && (await phone.$$('.mrow:has-text("Waiting")')).length === 0, 60000, 'phone list updated');
+    await shot(phone, 'phone-person-done');
 
     // ---- two-way: rename from phone
-    await phone.click('.mnav a:has-text("Library")');
-    await until(async () => (await phone.$$('.mrow:has-text("Sara Malik")')).length > 0, 30000, 'catalog refresh');
-    await phone.click('.mrow:has-text("Sara Malik")');
-    await phone.click('.mrow:has-text("Experience Certificate")');
+    await phone.click('.mrow:has-text("Scan ") >> nth=0');
     await phone.click('.mhead .btn.icon >> nth=-1');
     await phone.click('.menu button:has-text("Rename")');
     await phone.fill('.modal input.input', 'Experience Letter');
     await phone.click('.modal-foot button:has-text("Save")');
-    await until(() => fs.existsSync(path.join(BASE, 'SmartScan', 'Users', 'User_001_ali', 'Documents', 'Sara_Malik', 'Experience_Letter', 'Experience_Letter.pdf')), 60000, 'rename on PC');
+    await until(() => fs.existsSync(path.join(personDir, 'Experience_Letter')) && fs.readdirSync(path.join(personDir, 'Experience_Letter')).some((x) => x === 'Experience_Letter.pdf'), 60000, 'rename on PC');
     log('rename on the phone renamed the folder and files on the PC');
 
     // ---- PC shows the phone + activity

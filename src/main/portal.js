@@ -284,6 +284,8 @@ class PortalLink {
         doc = await lib.addPages(Number(meta.document.id), pages);
       } else {
         let collectionId = Number(meta.collection?.id) || null;
+        // the person may have been renamed/removed on the PC meanwhile: fall back to the name
+        if (collectionId && !lib.listCollections({}).some((c) => c.id === collectionId)) collectionId = null;
         if (!collectionId) {
           const name = String(meta.collection?.name || '').trim();
           if (!name) throw new AppError('No person/collection was chosen.');
@@ -309,7 +311,11 @@ class PortalLink {
       return { ok: true, op: 'delete', documentId: d.id, title: d.title };
     }
     if (meta.op === 'collection') {
-      const c = await lib.createCollection({ name: meta.name, kind: meta.kind === 'folder' ? 'folder' : 'person' });
+      const name = String(meta.name || '').trim();
+      const existing = lib.listCollections({}).find((c) => c.name.toLowerCase() === name.toLowerCase());
+      if (existing) return { ok: true, op: 'collection', collectionId: existing.id, name: existing.name, existed: true };
+      const c = await lib.createCollection({ name, kind: meta.kind === 'folder' ? 'folder' : 'person' });
+      this.log(`${device} added person “${c.name}”`);
       return { ok: true, op: 'collection', collectionId: c.id, name: c.name };
     }
     throw new AppError(`Unknown request from phone (${meta.op})`);

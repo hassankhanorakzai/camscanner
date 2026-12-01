@@ -44,3 +44,12 @@ body { background: var(--bg); font-size: 15px; }
 .ed-tools { max-height: 36vh; padding: 10px 12px; gap: 10px; }
 .filters { grid-template-columns: repeat(3, 1fr); }
 @media (min-width: 900px) { .editor { grid-template-columns: 1fr 1fr 290px; grid-template-rows: none; } .ed-tools { max-height: none; } .mmain, .mbar { max-width: 760px; margin: 0 auto; width: 100%; } }
+/* CamScanner-style capture */
+.fab { position: fixed; right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 11; display: inline-flex; align-items: center; gap: 8px; height: 56px; padding: 0 22px; border: 0; border-radius: 28px; background: var(--primary); color: #fff; font-size: 17px; font-weight: 700; box-shadow: 0 6px 20px rgba(37,99,235,.45); }
+.fab svg { width: 24px; height: 24px; }
+.fab:active { transform: scale(.96); }
+.capbar { position: fixed; left: 0; right: 0; bottom: calc(62px + env(safe-area-inset-bottom)); z-index: 11; display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 8px; padding: 10px 12px; background: var(--panel); border-top: 1px solid var(--border); }
+.capbar .btn { height: 50px; justify-content: center; font-size: 15px; }
+.mrow-btn { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--border); text-align: left; font: inherit; color: inherit; }
+.mmain { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
+.mgrid .mthumb .spinner { color: var(--primary); }

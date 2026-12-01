@@ -7,9 +7,11 @@ export const defaultParams = (filter = 'enhance') => ({ quad: FULL_QUAD.map((p) 
 
 /**
  * pages: [{ blob, params }]. Edits params in place.
- * Returns a promise resolved with true when the user clicks Done.
+ * Resolves with the id of the button used to leave ('done' by default, 'close' for ✕).
+ * opts.actions: optional [{ id, label, icon, primary, run }] replacing the Done button
+ *   (run() is called synchronously inside the tap, so it may open the camera).
  */
-export function openEditor(pages, startIndex = 0, { title = 'Edit page', onChange } = {}) {
+export function openEditor(pages, startIndex = 0, { title = 'Edit page', onChange, actions = null } = {}) {
   return new Promise((resolve) => {
     let index = startIndex;
     let bitmap = null;
@@ -25,7 +27,7 @@ export function openEditor(pages, startIndex = 0, { title = 'Edit page', onChang
     const cropPane = h('div', { class: 'ed-pane' }, h('span', { class: 'lbl' }, 'Drag the corners to crop'), cropCanvas);
     const resultPane = h('div', { class: 'ed-pane' }, h('span', { class: 'lbl' }, 'Result'), busy, resultImg);
     const body = h('div', { class: 'editor' }, cropPane, resultPane, tools);
-    const m = modal({ title, size: 'full', body, onClose: () => { cleanup(); resolve(true); } });
+    const m = modal({ title, size: 'full', body, onClose: (v) => { cleanup(); resolve(v || 'close'); } });
     m.body.style.padding = '0'; m.body.style.flex = '1'; m.body.style.overflow = 'hidden';
     const pg = () => pages[index];
     const P = () => pg().params;
@@ -146,7 +148,8 @@ export function openEditor(pages, startIndex = 0, { title = 'Edit page', onChang
       const shadow = h('input', { type: 'checkbox', checked: p.shadow });
       shadow.addEventListener('change', () => { p.shadow = shadow.checked; schedulePreview(); });
       tools.append(
-        h('div', { class: 'row' }, h('button', { class: 'btn icon sm', disabled: index === 0, onclick: () => go(index - 1), title: 'Previous page' }, icon('chevL')), counter, h('button', { class: 'btn icon sm', disabled: index === pages.length - 1, onclick: () => go(index + 1), title: 'Next page' }, icon('chevR')), h('div', { class: 'spacer' }), h('button', { class: 'btn primary', onclick: () => m.close() }, icon('check'), 'Done')),
+        h('div', { class: 'row' }, h('button', { class: 'btn icon sm', disabled: index === 0, onclick: () => go(index - 1), title: 'Previous page' }, icon('chevL')), counter, h('button', { class: 'btn icon sm', disabled: index === pages.length - 1, onclick: () => go(index + 1), title: 'Next page' }, icon('chevR')), h('div', { class: 'spacer' }),
+          (actions || [{ id: 'done', label: 'Done', icon: 'check', primary: true }]).map((a) => h('button', { class: `btn ${a.primary ? 'primary' : ''}`, id: `ed-${a.id}`, onclick: () => { a.run?.(); m.close(a.id); } }, a.icon ? icon(a.icon) : null, a.label))),
         h('h4', {}, 'Crop'),
         h('div', { class: 'row wrap' },
           h('button', { class: 'btn sm', onclick: async (e) => {
