@@ -103,7 +103,7 @@ test('portal relay: connect PC, pair phone, browse, scan from phone, fetch PDF, 
     assert.equal(sara.length, 1);
     assert.equal(sara[0].collectionName, 'Sara Malik');
     assert.equal(sara[0].pageCount, 2);
-    assert.ok(fs.existsSync(path.join(lib.docsDir, 'Sara_Malik', 'Receipt', 'Receipt.pdf')), 'saved as real files on the PC');
+    assert.deepEqual(fs.readdirSync(path.join(lib.docsDir, 'Sara_Malik')).sort(), ['Receipt_Page_01.jpg', 'Receipt_Page_02.jpg', 'Sara_Malik.pdf'], 'saved as real files in the person\'s folder');
     const res = (await api('dv.submissions', { ids: [sub.id] })).items[sub.id];
     assert.equal(res.status, 'done');
     const result = JSON.parse(await pDec(key, Buffer.from(res.result, 'base64')));
@@ -114,7 +114,7 @@ test('portal relay: connect PC, pair phone, browse, scan from phone, fetch PDF, 
     await api('dv.submit', { metaBlob: upd, pageBlobs: [] });
     await link.syncNow();
     assert.equal(lib.getDocument(doc.id).title, 'CNIC Card');
-    assert.ok(fs.existsSync(path.join(lib.docsDir, 'Muhammad_Ali', 'CNIC_Card', 'CNIC_Card.pdf')));
+    assert.ok(fs.existsSync(path.join(lib.docsDir, 'Muhammad_Ali', 'CNIC_Card_Page_01.jpg')));
 
     // phone requests the PDF; PC uploads it encrypted; phone downloads + acks (deleted from server)
     const req = await api('dv.request', { kind: 'pdf', refId: doc.id });

@@ -161,18 +161,21 @@ async function startMaria() {
     log('phone: new person, scan → crop → Done → Scan next → + Page → Done, no forms to fill');
 
     const personDir = path.join(BASE, 'SmartScan', 'Users', 'User_001_ali', 'Documents', 'Sara_Malik');
-    await until(() => fs.existsSync(personDir) && fs.readdirSync(personDir).filter((f) => fs.readdirSync(path.join(personDir, f)).some((x) => x.endsWith('.pdf'))).length === 2, 120000, 'both documents saved on PC');
-    const docsOnPc = fs.readdirSync(personDir).sort();
-    const pageCounts = docsOnPc.map((f) => fs.readdirSync(path.join(personDir, f)).filter((x) => x.endsWith('.jpg')).length).sort();
-    assert.deepEqual(pageCounts, [1, 2]);
-    console.log(`    on PC: Documents/Sara_Malik/{${docsOnPc.join(', ')}}`);
+    const jpgs = () => (fs.existsSync(personDir) ? fs.readdirSync(personDir).filter((x) => x.endsWith('.jpg')) : []);
+    await until(() => jpgs().length === 3 && fs.existsSync(path.join(personDir, 'Sara_Malik.pdf')), 120000, 'both documents saved on PC');
+    const onPc = fs.readdirSync(personDir).sort();
+    assert.ok(onPc.every((f) => !fs.statSync(path.join(personDir, f)).isDirectory()), 'no sub-folders: one folder per person');
+    const prefixes = [...new Set(jpgs().map((f) => f.replace(/_Page_\d+\.jpg$/, '')))];
+    assert.deepEqual(prefixes.map((x) => jpgs().filter((f) => f.startsWith(`${x}_Page_`)).length).sort(), [1, 2]);
+    console.log(`    on PC: Documents/Sara_Malik/{${onPc.join(', ')}}`);
+    const { PDFDocument } = require('pdf-lib');
+    await until(async () => (await PDFDocument.load(fs.readFileSync(path.join(personDir, 'Sara_Malik.pdf')))).getPageCount() === 3, 30000, 'person PDF with 3 pages');
     const { imageInfo } = require('../../src/main/images');
-    const certDir = docsOnPc.find((f) => fs.readdirSync(path.join(personDir, f)).filter((x) => x.endsWith('.jpg')).length === 1);
-    const jpg = fs.readdirSync(path.join(personDir, certDir)).find((x) => x.endsWith('.jpg'));
-    const info = imageInfo(fs.readFileSync(path.join(personDir, certDir, jpg)));
+    const certPrefix = prefixes.find((x) => jpgs().filter((f) => f.startsWith(`${x}_Page_`)).length === 1);
+    const info = imageInfo(fs.readFileSync(path.join(personDir, `${certPrefix}_Page_01.jpg`)));
     console.log(`    phone-cropped certificate: ${info.width}x${info.height} ratio ${(info.width / info.height).toFixed(3)} (true 0.707)`);
     assert.ok(Math.abs(info.width / info.height - 0.707) < 0.05, 'auto-crop on the phone kept proportions');
-    log('both documents saved under the new person on the PC drive as JPG + PDF');
+    log('both documents saved in the person\'s folder on the PC (JPGs + one PDF of all 3 pages)');
 
     // the phone list switches from "waiting" to the real documents
     await until(async () => (await phone.$$('.mrow:has-text("Scan ")')).length === 2 && (await phone.$$('.mrow:has-text("Waiting")')).length === 0, 60000, 'phone list updated');
@@ -184,8 +187,19 @@ async function startMaria() {
     await phone.click('.menu button:has-text("Rename")');
     await phone.fill('.modal input.input', 'Experience Letter');
     await phone.click('.modal-foot button:has-text("Save")');
-    await until(() => fs.existsSync(path.join(personDir, 'Experience_Letter')) && fs.readdirSync(path.join(personDir, 'Experience_Letter')).some((x) => x === 'Experience_Letter.pdf'), 60000, 'rename on PC');
-    log('rename on the phone renamed the folder and files on the PC');
+    await until(() => fs.existsSync(path.join(personDir, 'Experience_Letter_Page_01.jpg')), 60000, 'rename on PC');
+    log('rename on the phone renamed the files on the PC');
+
+    // PDF of all the person's scans, downloaded on the phone
+    await phone.click('.mhead a.btn');
+    await phone.waitForSelector('#personPdf');
+    const dl2 = phone.waitForEvent('download', { timeout: 60000 });
+    await phone.click('#personPdf');
+    const allPdf = path.join(T, 'all.pdf');
+    await (await dl2).saveAs(allPdf);
+    assert.equal((await PDFDocument.load(fs.readFileSync(allPdf))).getPageCount(), 3);
+    await shot(phone, 'phone-person-pdf');
+    log('phone downloaded the person\'s combined PDF (3 pages)');
 
     // ---- PC shows the phone + activity
     await pc.click('.nav-item[data-nav="dashboard"]');

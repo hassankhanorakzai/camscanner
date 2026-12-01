@@ -67,7 +67,7 @@ export async function thumbUrl(pageId, version) {
 const fileKey = (kind, ref, v) => `${kind}:${ref}:${v}`;
 export async function cachedFile(kind, ref, version) {
   const enc = await store.get('files', fileKey(kind, ref, version));
-  return enc ? new Blob([await decrypt(enc)], { type: kind === 'pdf' ? 'application/pdf' : 'image/jpeg' }) : null;
+  return enc ? new Blob([await decrypt(enc)], { type: kind === 'page' ? 'image/jpeg' : 'application/pdf' }) : null;
 }
 
 /** Ask the PC for a file; resolves with a Blob when it arrives (PC must be on). */
@@ -83,7 +83,7 @@ export async function getFile(kind, ref, version, { onWait, signal } = {}) {
       const enc = await fetchBlob(r.blobId);
       await store.put('files', fileKey(kind, ref, version), enc);
       await api('dv.request_done', { id }).catch(() => {});
-      return new Blob([await decrypt(enc)], { type: kind === 'pdf' ? 'application/pdf' : 'image/jpeg' });
+      return new Blob([await decrypt(enc)], { type: kind === 'page' ? 'image/jpeg' : 'application/pdf' });
     }
     if (r.status === 'error') throw new Error(r.error || 'The PC could not send this file.');
     onWait?.(Date.now() - started);

@@ -1,4 +1,4 @@
-import { h, icon, toast, modal, fmt } from '../ui.js';
+import { h, icon, toast, modal, fmt, confirmDialog } from '../ui.js';
 import { api, state, loadSettings, subscribe } from '../core.js';
 import { reloadStatus } from '../app.js';
 
@@ -34,7 +34,22 @@ export default async function settings(view) {
       row('Auto-capture', 'Take the photo automatically when a document is held steady.', toggle('autoCapture', s.autoCapture)),
       row('JPG quality', 'Quality of saved page images.', select('jpgQuality', s.jpgQuality, [[98, 'Maximum (98)'], [92, 'High (92)'], [85, 'Good (85)'], [75, 'Compact (75)']], true))),
     h('div', { class: 'card pad' }, h('h3', {}, 'PDF'),
-      row('Create PDF automatically', 'Keep a PDF next to the JPG pages of every document, updated on every change.', toggle('autoPdf', s.autoPdf)),
+      row('Folders', 'How scans are arranged on your drive.', (() => {
+        const sel = h('select', { class: 'input', id: 'folderLayout' }, [['person', 'One folder per person'], ['document', 'Sub-folder per document']].map(([v, l]) => h('option', { value: v, selected: v === s.folderLayout }, l)));
+        sel.addEventListener('change', async () => {
+          const ok = await confirmDialog('Reorganise your folders?', sel.value === 'person'
+            ? 'Every document’s JPG files are moved into its person’s folder (Documents\\<Person>\\) and one PDF per person is kept up to date. Nothing is deleted.'
+            : 'Each document gets its own sub-folder again inside its person’s folder. Nothing is deleted.', { okLabel: 'Reorganise' });
+          if (!ok) { sel.value = s.folderLayout; return; }
+          toast('Reorganising folders…', 'info', 2000);
+          await save({ folderLayout: sel.value });
+          s.folderLayout = sel.value;
+        });
+        return sel;
+      })()),
+      row('Create PDFs automatically', 'Keep PDFs up to date on every change.', toggle('autoPdf', s.autoPdf)),
+      row('One PDF per person', 'Documents\\<Person>\\<Person>.pdf with all of that person’s scans.', toggle('pdfPerPerson', s.pdfPerPerson)),
+      row('Separate PDF per document', 'Also keep one PDF for each document.', toggle('pdfPerDocument', s.pdfPerDocument)),
       row('Page size', 'Pages keep their own proportions — never forced to A4.', select('pdfMode', s.pdfMode, [['dpi', 'From image resolution'], ['id1', 'ID card size (85.6 mm)'], ['passport', 'Passport page (125 mm)']])),
       row('Resolution', 'Used to compute physical page size.', select('pdfDpi', s.pdfDpi, [[150, '150 dpi'], [200, '200 dpi'], [300, '300 dpi']], true)),
       row('Compression', 'Smaller PDFs re-encode images.', select('pdfCompression', s.pdfCompression, [['original', 'None (best quality)'], ['high', 'Light'], ['balanced', 'Balanced'], ['small', 'Small file']]))),

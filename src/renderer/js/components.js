@@ -43,7 +43,8 @@ export function collectionCard(c) {
     h('div', { class: 'body' },
       h('div', { class: 'title' }, c.name),
       h('div', { class: 'meta' }, `${fmt.plural(c.docCount, 'document')} · ${fmt.plural(c.pageCount, 'page')}`),
-      h('div', { class: 'meta' }, `${c.kind === 'folder' ? 'Folder' : 'Person'} · updated ${fmt.rel(c.updatedAt)}`)));
+      h('div', { class: 'meta' }, `${c.kind === 'folder' ? 'Folder' : 'Person'} · updated ${fmt.rel(c.updatedAt)}`),
+      c.pdfFile ? h('div', { class: 'badges' }, h('span', { class: 'badge pdf', title: c.pdfFile }, 'PDF')) : null));
 }
 
 export function emptyState(ic, title, text, action) {

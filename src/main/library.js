@@ -86,6 +86,11 @@ const MIGRATIONS = [
    CREATE INDEX idx_pages_doc ON pages(document_id, position);
    CREATE INDEX idx_pages_sha ON pages(sha256);
    CREATE INDEX idx_att_doc ON attachments(document_id);`,
+  // v2: one folder per person (documents without their own sub-folder) + one PDF per person
+  `ALTER TABLE documents ADD COLUMN in_folder INTEGER NOT NULL DEFAULT 1;
+   ALTER TABLE collections ADD COLUMN pdf_file TEXT;
+   ALTER TABLE collections ADD COLUMN pdf_size INTEGER;
+   ALTER TABLE collections ADD COLUMN pdf_status TEXT NOT NULL DEFAULT 'none';`,
 ];
 
 const DEFAULT_SETTINGS = {
@@ -101,6 +106,9 @@ const DEFAULT_SETTINGS = {
   autoBackupKeep: 10,
   theme: 'light',
   defaultSort: 'updated',
+  folderLayout: 'person', // 'person' = Documents\<Person>\ holds every scan; 'document' = a sub-folder per document
+  pdfPerPerson: true, // one PDF with all scans of a person: Documents\<Person>\<Person>.pdf
+  pdfPerDocument: false, // also a separate PDF for each document
 };
 
 const DOC_TYPES = ['CNIC Front', 'CNIC Back', 'CNIC', 'ID Card', 'Passport', 'Driving License', 'Educational Certificate', 'Experience Certificate', 'Certificate', 'Receipt', 'Invoice', 'Bank Statement', 'Letter', 'Contract', 'Medical', 'Photo', 'Other'];
@@ -130,6 +138,7 @@ class Library {
     this.username = username;
     this.imaging = imaging;
     this.lock = new Mutex();
+    this.dirtyCols = new Set(); // person PDFs to rebuild
     this.db = null;
     this.listeners = new Set();
   }
@@ -174,7 +183,7 @@ class Library {
     }
     const readme = path.join(this.root, 'README.txt');
     if (!fs.existsSync(readme)) {
-      fs.writeFileSync(readme, 'SmartScan library\r\n\r\nDocuments\\  Your scanned documents (JPG + PDF), organised by person/collection.\r\nTrash\\      Items deleted inside SmartScan (restore them from the Trash screen).\r\nBackups\\    Automatic database backups.\r\nDatabase\\   SmartScan index, thumbnails and original captures. Do not edit.\r\n\r\nYou may add images (.jpg/.png) or PDFs into a document folder; use "Rescan" in SmartScan to pick them up.\r\n');
+      fs.writeFileSync(readme, 'SmartScan library\r\n\r\nDocuments\\  Your scans: one folder per person with all their JPG pages and one PDF of everything.\r\nTrash\\      Items deleted inside SmartScan (restore them from the Trash screen).\r\nBackups\\    Automatic database backups.\r\nDatabase\\   SmartScan index, thumbnails and original captures. Do not edit.\r\n\r\nYou may add images (.jpg/.png) or PDFs into a document folder; use "Rescan" in SmartScan to pick them up.\r\n');
     }
     this.db = new Database(path.join(this.dbDir, 'library.db'), MIGRATIONS);
     if (!this.db.get("SELECT value FROM meta WHERE key='libraryId'")) {
@@ -198,6 +207,7 @@ class Library {
     return this.lock.run(async () => {
       this.requireOnline();
       const r = await fn();
+      await this._flushPersonPdfs();
       this.emit('changed');
       return r;
     });
@@ -217,18 +227,36 @@ class Library {
       for (const [k, v] of Object.entries(patch || {})) {
         if (!allowed.includes(k)) continue;
         if (typeof v !== typeof DEFAULT_SETTINGS[k]) throw new AppError(`Invalid value for ${k}`);
+        if (k === 'folderLayout' && !['person', 'document'].includes(v)) throw new AppError('Invalid folder layout');
         this.db.run('INSERT INTO settings(key,value) VALUES($k,$v) ON CONFLICT(key) DO UPDATE SET value=excluded.value', { k, v: JSON.stringify(v) });
       }
     });
     return this.getSettings();
   }
 
+  /** Save settings; moves files / rebuilds PDFs when the folder layout or PDF options change. */
+  async changeSettings(patch) {
+    const before = this.getSettings();
+    const after = this.setSettings(patch);
+    const pdfChanged = ['pdfPerPerson', 'pdfPerDocument', 'autoPdf'].some((k) => before[k] !== after[k]);
+    if (before.folderLayout === after.folderLayout && !pdfChanged) return after;
+    return this.mutate(async () => {
+      if (before.folderLayout !== after.folderLayout) await this._relayout(after.folderLayout);
+      if (pdfChanged) {
+        if (after.autoPdf) for (const d of this.db.all('SELECT d.id FROM documents d JOIN collections c ON c.id=d.collection_id WHERE d.deleted_at IS NULL AND c.deleted_at IS NULL')) await this._buildPdf(d.id);
+        for (const c of this.db.all('SELECT id FROM collections WHERE deleted_at IS NULL')) this.dirtyCols.add(c.id);
+      }
+      return this.getSettings();
+    });
+  }
+
   // ---------- path helpers ----------
   collectionPath(c) { return S.resolveInside(this.docsDir, c.folder); }
   documentPath(d, c) {
     c = c || this.db.get('SELECT * FROM collections WHERE id=$id', { id: d.collection_id });
-    return S.resolveInside(this.docsDir, c.folder, d.folder);
+    return d.in_folder === 0 ? S.resolveInside(this.docsDir, c.folder) : S.resolveInside(this.docsDir, c.folder, d.folder);
   }
+  personPdfName(c) { return `${c.folder}.pdf`; }
   pagePath(p, d, c) {
     d = d || this.db.get('SELECT * FROM documents WHERE id=$id', { id: p.document_id });
     return S.resolveInside(this.documentPath(d, c), p.file);
@@ -244,6 +272,11 @@ class Library {
       const d = this.getDocRow(id);
       if (!d?.pdf_file || d.deleted_at) return null;
       return S.resolveInside(this.documentPath(d), d.pdf_file);
+    }
+    if (kind === 'personpdf') {
+      const c = this.getColRow(id);
+      if (!c?.pdf_file || c.deleted_at) return null;
+      return S.resolveInside(this.collectionPath(c), c.pdf_file);
     }
     if (kind === 'attachment') {
       const a = this.db.get('SELECT * FROM attachments WHERE id=$id', { id });
@@ -285,6 +318,7 @@ class Library {
       id: c.id, name: c.name, kind: c.kind, folder: c.folder, notes: c.notes, favorite: !!c.favorite,
       createdAt: c.created_at, updatedAt: Math.max(c.updated_at, c.last_doc_at || 0), deletedAt: c.deleted_at,
       docCount: c.doc_count ?? 0, pageCount: c.page_count ?? 0, coverPageId: c.cover_page_id ?? null,
+      pdfFile: c.pdf_file || null, pdfSize: c.pdf_size || null, pdfStatus: c.pdf_status || 'none',
     };
   }
 
@@ -336,6 +370,14 @@ class Library {
           folder = seg;
         }
         this.db.run('UPDATE collections SET name=$n, folder=$f, updated_at=$t WHERE id=$id', { n: name, f: folder, t, id: c.id });
+        // the person PDF is named after the person: rename it too
+        if (c.pdf_file && c.pdf_file === this.personPdfName(c) && folder !== c.folder) {
+          const dir = S.resolveInside(this.docsDir, folder);
+          const np = this.personPdfName({ folder });
+          if (fs.existsSync(path.join(dir, c.pdf_file)) && !fs.existsSync(path.join(dir, np))) await S.withRetry(() => fsp.rename(path.join(dir, c.pdf_file), path.join(dir, np)));
+          this.db.run('UPDATE collections SET pdf_file=$p WHERE id=$id', { p: np, id: c.id });
+        }
+        this.dirtyCols.add(c.id);
         this.log('collection', `Renamed “${c.name}” to “${name}”`);
       }
       if (patch.notes != null) this.db.run('UPDATE collections SET notes=$n, updated_at=$t WHERE id=$id', { n: String(patch.notes).slice(0, 5000), t, id: c.id });
@@ -384,6 +426,7 @@ class Library {
       title: d.title, docType: d.doc_type, folder: d.folder, notes: d.notes, favorite: !!d.favorite, source: d.source,
       pdfFile: d.pdf_file, pdfSize: d.pdf_size, pdfStatus: d.pdf_status, pdfMode: d.pdf_mode, pdfDpi: d.pdf_dpi, pdfCompression: d.pdf_compression,
       createdAt: d.created_at, updatedAt: d.updated_at, deletedAt: d.deleted_at,
+      inFolder: d.in_folder !== 0,
       pageCount: d.page_count ?? 0, missingCount: d.missing_count ?? 0, coverPageId: d.cover_page_id ?? null, coverVersion: d.cover_version ?? 0,
       attachmentCount: d.attachment_count ?? 0,
       tags: d.tag_list ? String(d.tag_list).split('\u001f') : [],
@@ -448,17 +491,25 @@ class Library {
 
   takenDocFolders(collectionId) { return this.db.all('SELECT folder FROM documents WHERE collection_id=$c AND deleted_at IS NULL', { c: collectionId }).map((r) => r.folder); }
 
-  _insertDocument(c, { title, docType = 'Other', notes = '', source = 'scan', folder = null, pdf = {} }) {
+  /** File-name prefix / folder name for a document, unique inside the person's folder. */
+  uniqueDocSegment(c, base, exceptId = 0) {
+    const taken = this.db.all('SELECT folder FROM documents WHERE collection_id=$c AND deleted_at IS NULL AND id<>$id', { c: c.id, id: exceptId }).map((r) => r.folder);
+    taken.push(c.folder); // never clash with the person PDF name
+    return S.uniqueSegment(this.collectionPath(c), base, taken);
+  }
+
+  _insertDocument(c, { title, docType = 'Other', notes = '', source = 'scan', folder = null, pdf = {}, inFolder = null }) {
     const clean = String(title || '').trim().slice(0, 150);
     if (!clean) throw new AppError('Please enter a document title.');
     const colDir = this.collectionPath(c);
-    if (!folder) folder = S.uniqueSegment(colDir, S.safeSegment(clean), this.takenDocFolders(c.id));
-    fs.mkdirSync(S.resolveInside(colDir, folder), { recursive: true });
     const st = this.getSettings();
+    if (inFolder == null) inFolder = st.folderLayout === 'document';
+    if (!folder) folder = this.uniqueDocSegment(c, S.safeSegment(clean));
+    if (inFolder) fs.mkdirSync(S.resolveInside(colDir, folder), { recursive: true }); else fs.mkdirSync(colDir, { recursive: true });
     const t = now();
-    const r = this.db.run(`INSERT INTO documents(collection_id,title,doc_type,folder,notes,source,pdf_mode,pdf_dpi,pdf_compression,created_at,updated_at)
-      VALUES($c,$ti,$ty,$f,$n,$s,$pm,$pd,$pc,$t,$t)`, {
-      c: c.id, ti: clean, ty: String(docType || 'Other').trim().slice(0, 60) || 'Other', f: folder, n: String(notes).slice(0, 10000), s: source,
+    const r = this.db.run(`INSERT INTO documents(collection_id,title,doc_type,folder,in_folder,notes,source,pdf_mode,pdf_dpi,pdf_compression,created_at,updated_at)
+      VALUES($c,$ti,$ty,$f,$inf,$n,$s,$pm,$pd,$pc,$t,$t)`, {
+      c: c.id, ti: clean, inf: inFolder ? 1 : 0, ty: String(docType || 'Other').trim().slice(0, 60) || 'Other', f: folder, n: String(notes).slice(0, 10000), s: source,
       pm: ['dpi', 'id1', 'id2', 'passport'].includes(pdf.mode) ? pdf.mode : st.pdfMode,
       pd: Math.min(1200, Math.max(36, Number(pdf.dpi) || st.pdfDpi)),
       pc: ['original', 'high', 'balanced', 'small'].includes(pdf.compression) ? pdf.compression : st.pdfCompression, t,
@@ -481,7 +532,7 @@ class Library {
         // roll back an empty document so we don't leave half-created records
         if (!this.db.get('SELECT 1 FROM pages WHERE document_id=$id', { id: d.id })) {
           this.db.run('DELETE FROM documents WHERE id=$id', { id: d.id });
-          fs.rmSync(this.documentPath(d, c), { recursive: true, force: true });
+          if (d.in_folder) { try { fs.rmdirSync(this.documentPath(d, c)); } catch { /* not empty: keep */ } }
         }
         throw e;
       }
@@ -579,11 +630,15 @@ class Library {
       for (const t of targets) this.db.run('UPDATE pages SET position=$p, file=$f WHERE id=$id', { p: t.pos, f: t.name, id: t.p.id });
       this.db.run('UPDATE documents SET updated_at=$t WHERE id=$id', { t: now(), id: d.id });
     });
+    this.dirtyCols.add(d.collection_id);
     if (pdf && this.getSettings().autoPdf) await this._buildPdf(d.id);
     else if (d.pdf_status === 'ok') this.db.run("UPDATE documents SET pdf_status='stale' WHERE id=$id", { id: d.id });
   }
 
-  pdfFileName(d) { return `${d.folder}.pdf`; }
+  pdfFileName(d, c) {
+    c = c || this.getColRow(d.collection_id);
+    return d.in_folder === 0 && c && d.folder.toLowerCase() === c.folder.toLowerCase() ? `${d.folder}_document.pdf` : `${d.folder}.pdf`;
+  }
 
   async _pdfBytes(d, options = {}) {
     const pages = this.db.all("SELECT * FROM pages WHERE document_id=$id AND status='ok' ORDER BY position", { id: d.id });
@@ -602,6 +657,14 @@ class Library {
     const d = this.getDocRow(docId);
     const dir = this.documentPath(d);
     const name = d.pdf_file || this.pdfFileName(d);
+    const hasPages = this.db.get("SELECT 1 x FROM pages WHERE document_id=$id AND status='ok'", { id: d.id });
+    if (!hasPages && d.source === 'imported') return; // a PDF the user added themselves: never touch it
+    if (!this.getSettings().pdfPerDocument) {
+      // separate PDFs per document are switched off: the person PDF holds everything
+      if (d.pdf_file && d.pdf_file === this.pdfFileName(d) && fs.existsSync(path.join(dir, d.pdf_file))) await this._trashFile(path.join(dir, d.pdf_file), d.folder);
+      if (d.pdf_file || d.pdf_status !== 'none') this.db.run("UPDATE documents SET pdf_file=NULL, pdf_size=NULL, pdf_status='none' WHERE id=$id", { id: d.id });
+      return;
+    }
     try {
       const bytes = await this._pdfBytes(d);
       if (!bytes) {
@@ -618,6 +681,108 @@ class Library {
       if (e.code === 'FILE_LOCKED') return; // keep going; user can regenerate later
       throw e;
     }
+  }
+
+  // ---------- one PDF per person ----------
+  _personPages(colId) {
+    return this.db.all(`SELECT p.*, d.folder doc_folder FROM pages p JOIN documents d ON d.id=p.document_id
+      WHERE d.collection_id=$c AND d.deleted_at IS NULL AND p.status='ok' ORDER BY d.created_at, d.id, p.position`, { c: colId });
+  }
+
+  /** PDF with every scan of a person, oldest document first. */
+  async personPdfBytes(colId) {
+    const c = this.mustCol(colId);
+    const st = this.getSettings();
+    const input = [];
+    for (const p of this._personPages(c.id)) {
+      const d = this.getDocRow(p.document_id);
+      try { input.push({ bytes: await fsp.readFile(this.pagePath(p, d, c)), width: p.width, height: p.height }); } catch { /* missing file: skip */ }
+    }
+    if (!input.length) return null;
+    return buildPdf(input, { title: c.name, subject: 'All documents', mode: st.pdfMode, dpi: st.pdfDpi, compression: st.pdfCompression }, this.imaging);
+  }
+
+  async _buildPersonPdf(colId) {
+    const c = this.getColRow(colId);
+    if (!c || c.deleted_at) return;
+    const st = this.getSettings();
+    const dir = this.collectionPath(c);
+    const name = c.pdf_file || this.personPdfName(c);
+    if (!st.autoPdf || !st.pdfPerPerson) {
+      if (c.pdf_file && fs.existsSync(path.join(dir, c.pdf_file))) await this._trashFile(path.join(dir, c.pdf_file), c.folder);
+      if (c.pdf_file) this.db.run("UPDATE collections SET pdf_file=NULL, pdf_size=NULL, pdf_status='none' WHERE id=$id", { id: c.id });
+      return;
+    }
+    try {
+      const bytes = await this.personPdfBytes(c.id);
+      if (!bytes) {
+        if (c.pdf_file && fs.existsSync(path.join(dir, c.pdf_file))) await this._trashFile(path.join(dir, c.pdf_file), c.folder);
+        this.db.run("UPDATE collections SET pdf_file=NULL, pdf_size=NULL, pdf_status='none' WHERE id=$id", { id: c.id });
+        return;
+      }
+      await S.atomicWrite(path.join(dir, name), bytes);
+      this.db.run("UPDATE collections SET pdf_file=$f, pdf_size=$s, pdf_status='ok' WHERE id=$id", { f: name, s: bytes.length, id: c.id });
+    } catch (e) {
+      this.db.run("UPDATE collections SET pdf_status='stale' WHERE id=$id", { id: c.id });
+      this.log('error', `PDF for “${c.name}” could not be written: ${e.message}`);
+    }
+  }
+
+  async _flushPersonPdfs() {
+    const ids = [...this.dirtyCols];
+    this.dirtyCols.clear();
+    for (const id of ids) await this._buildPersonPdf(id);
+  }
+
+  rebuildPersonPdf(colId) {
+    return this.mutate(async () => { this.dirtyCols.add(this.mustCol(colId).id); return true; });
+  }
+
+  /**
+   * Switch every document to the chosen layout:
+   *  'person'   → files move from Documents\<Person>\<Doc>\ into Documents\<Person>\
+   *  'document' → each document gets its own sub-folder again
+   * Files are moved, never deleted. Returns the number of documents moved.
+   */
+  async _relayout(layout) {
+    const flat = layout === 'person';
+    let moved = 0;
+    const docs = this.db.all(`SELECT d.* FROM documents d JOIN collections c ON c.id=d.collection_id
+      WHERE d.deleted_at IS NULL AND c.deleted_at IS NULL AND d.in_folder=$f`, { f: flat ? 1 : 0 });
+    for (const d of docs) {
+      const c = this.getColRow(d.collection_id);
+      const colDir = this.collectionPath(c);
+      try {
+        if (flat) {
+          const dir = S.resolveInside(colDir, d.folder);
+          if (fs.existsSync(dir)) await this._moveDocFiles(d, dir, colDir);
+          this.db.run('UPDATE documents SET in_folder=0 WHERE id=$id', { id: d.id });
+          // anything else the user kept in that folder stays where it is
+          try { fs.rmdirSync(dir); } catch { /* not empty */ }
+        } else {
+          const dir = S.resolveInside(colDir, d.folder);
+          await this._moveDocFiles(d, colDir, dir);
+          this.db.run('UPDATE documents SET in_folder=1 WHERE id=$id', { id: d.id });
+        }
+        await this._afterPagesChanged(d.id);
+        moved++;
+      } catch (e) {
+        this.log('error', `Could not reorganise “${d.title}”: ${e.message}`);
+      }
+    }
+    for (const c of this.db.all('SELECT id FROM collections WHERE deleted_at IS NULL')) this.dirtyCols.add(c.id);
+    if (moved) this.log('storage', `Reorganised ${moved} document(s): ${flat ? 'one folder per person' : 'a sub-folder per document'}`);
+    return moved;
+  }
+
+  /** Apply the layout setting to existing documents (also used once after upgrading). */
+  applyLayout() {
+    return this.mutate(async () => this._relayout(this.getSettings().folderLayout));
+  }
+  needsLayout() {
+    const flat = this.getSettings().folderLayout === 'person';
+    return !!this.db.get(`SELECT 1 x FROM documents d JOIN collections c ON c.id=d.collection_id
+      WHERE d.deleted_at IS NULL AND c.deleted_at IS NULL AND d.in_folder=$f LIMIT 1`, { f: flat ? 1 : 0 });
   }
 
   regeneratePdf(docId, options = {}) {
@@ -748,44 +913,75 @@ class Library {
     const c = this.mustCol(d.collection_id);
     const colDir = this.collectionPath(c);
     const seg = S.safeSegment(title);
-    let folder = d.folder;
-    if (seg.toLowerCase() !== d.folder.toLowerCase()) {
-      folder = S.uniqueSegment(colDir, seg, this.takenDocFolders(c.id).filter((f) => f !== d.folder));
-    } else folder = seg;
+    const folder = seg.toLowerCase() === d.folder.toLowerCase() ? seg : this.uniqueDocSegment(c, seg, d.id);
     if (folder !== d.folder) {
-      const from = this.documentPath(d, c);
-      const tmp = from + '.renaming';
-      if (fs.existsSync(from)) {
-        await S.withRetry(() => fsp.rename(from, tmp));
-        await S.withRetry(() => fsp.rename(tmp, S.resolveInside(colDir, folder)));
+      if (d.in_folder !== 0) {
+        const from = this.documentPath(d, c);
+        const tmp = from + '.renaming';
+        if (fs.existsSync(from)) {
+          await S.withRetry(() => fsp.rename(from, tmp));
+          await S.withRetry(() => fsp.rename(tmp, S.resolveInside(colDir, folder)));
+        }
       }
-      // rename our generated PDF along with the folder
-      if (d.pdf_file === this.pdfFileName(d)) {
-        const dir = S.resolveInside(colDir, folder);
-        const newPdf = `${folder}.pdf`;
-        if (fs.existsSync(path.join(dir, d.pdf_file)) && !fs.existsSync(path.join(dir, newPdf))) await S.withRetry(() => fsp.rename(path.join(dir, d.pdf_file), path.join(dir, newPdf)));
-        this.db.run('UPDATE documents SET pdf_file=$p WHERE id=$id', { p: newPdf, id: d.id });
-      }
+      await this._renameDocPdf(d, folder, c);
     }
     this.db.run('UPDATE documents SET title=$t, folder=$f, updated_at=$now WHERE id=$id', { t: title, f: folder, now: now(), id: d.id });
     this.log('document', `Renamed “${d.title}” to “${title}”`);
-    await this._afterPagesChanged(d.id, { pdf: false });
+    await this._afterPagesChanged(d.id, { pdf: false }); // renames page files to the new name
+  }
+
+  /** Our generated per-document PDF follows the document's name. */
+  async _renameDocPdf(d, folder, c) {
+    if (!d.pdf_file || d.pdf_file !== this.pdfFileName(d, c)) return;
+    const moved = { ...d, folder };
+    const dir = this.documentPath(moved, c);
+    const np = this.pdfFileName(moved, c);
+    if (np === d.pdf_file) return;
+    if (fs.existsSync(path.join(dir, d.pdf_file)) && !fs.existsSync(path.join(dir, np))) await S.withRetry(() => fsp.rename(path.join(dir, d.pdf_file), path.join(dir, np)));
+    this.db.run('UPDATE documents SET pdf_file=$p WHERE id=$id', { p: np, id: d.id });
+  }
+
+  /** Move one document's own files (pages, its PDF, attachments) between folders; names are kept unless taken. */
+  async _moveDocFiles(d, fromDir, toDir) {
+    fs.mkdirSync(toDir, { recursive: true });
+    const move = async (name) => {
+      const from = path.join(fromDir, name);
+      if (!name || !fs.existsSync(from)) return name;
+      const ext = path.extname(name);
+      let final = name;
+      if (fs.existsSync(path.join(toDir, name))) final = S.uniqueSegment(toDir, name.slice(0, name.length - ext.length), [], ext) + ext;
+      await S.withRetry(() => fsp.rename(from, path.join(toDir, final))).catch(async (e) => {
+        if (e.code !== 'EXDEV') throw e;
+        await fsp.copyFile(from, path.join(toDir, final)); await fsp.rm(from);
+      });
+      return final;
+    };
+    for (const p of this.db.all('SELECT id, file FROM pages WHERE document_id=$d', { d: d.id })) {
+      const f = await move(p.file);
+      if (f !== p.file) this.db.run('UPDATE pages SET file=$f WHERE id=$id', { f, id: p.id });
+    }
+    if (d.pdf_file) { const f = await move(d.pdf_file); if (f !== d.pdf_file) this.db.run('UPDATE documents SET pdf_file=$f WHERE id=$id', { f, id: d.id }); }
+    for (const a of this.db.all('SELECT id, file FROM attachments WHERE document_id=$d', { d: d.id })) {
+      const f = await move(a.file);
+      if (f !== a.file) this.db.run('UPDATE attachments SET file=$f WHERE id=$id', { f, id: a.id });
+    }
   }
 
   async _moveDocument(d, target) {
-    const from = this.documentPath(d);
-    const folder = S.uniqueSegment(this.collectionPath(target), d.folder, this.takenDocFolders(target.id));
-    const to = S.resolveInside(this.collectionPath(target), folder);
-    if (fs.existsSync(from)) await S.moveDir(from, to); else fs.mkdirSync(to, { recursive: true });
-    this.db.run('UPDATE documents SET collection_id=$c, folder=$f, updated_at=$t WHERE id=$id', { c: target.id, f: folder, t: now(), id: d.id });
-    if (folder !== d.folder) {
-      if (d.pdf_file === this.pdfFileName(d)) {
-        const np = `${folder}.pdf`;
-        if (fs.existsSync(path.join(to, d.pdf_file))) await fsp.rename(path.join(to, d.pdf_file), path.join(to, np));
-        this.db.run('UPDATE documents SET pdf_file=$p WHERE id=$id', { p: np, id: d.id });
-      }
-      await this._afterPagesChanged(d.id, { pdf: false });
+    const src = this.getColRow(d.collection_id);
+    const folder = this.uniqueDocSegment(target, d.folder);
+    if (d.in_folder !== 0) {
+      const from = this.documentPath(d, src);
+      const to = S.resolveInside(this.collectionPath(target), folder);
+      if (fs.existsSync(from)) await S.moveDir(from, to); else fs.mkdirSync(to, { recursive: true });
+    } else {
+      await this._moveDocFiles(d, this.collectionPath(src), this.collectionPath(target));
     }
+    this.db.run('UPDATE documents SET collection_id=$c, folder=$f, updated_at=$t WHERE id=$id', { c: target.id, f: folder, t: now(), id: d.id });
+    const moved = this.getDocRow(d.id);
+    if (folder !== d.folder) await this._renameDocPdf({ ...moved, folder: d.folder }, folder, target);
+    this.dirtyCols.add(src.id);
+    await this._afterPagesChanged(d.id, { pdf: false });
     this.log('document', `Moved “${d.title}” to ${target.name}`);
   }
 
@@ -821,10 +1017,16 @@ class Library {
       for (const id of (Array.isArray(ids) ? ids : [ids])) {
         const d = this.getDocRow(id);
         if (!d || d.deleted_at) continue;
-        const from = this.documentPath(d);
         const trash = this.trashName(d.folder);
-        if (fs.existsSync(from)) await S.moveDir(from, S.resolveInside(this.trashDir, trash));
+        if (d.in_folder !== 0) {
+          const from = this.documentPath(d);
+          if (fs.existsSync(from)) await S.moveDir(from, S.resolveInside(this.trashDir, trash));
+        } else {
+          // only this document's files leave the person's folder
+          await this._moveDocFiles(d, this.collectionPath(this.getColRow(d.collection_id)), S.resolveInside(this.trashDir, trash));
+        }
         this.db.run('UPDATE documents SET deleted_at=$t, trash_folder=$tf WHERE id=$id', { t: now(), tf: trash, id: d.id });
+        this.dirtyCols.add(d.collection_id);
         this.log('trash', `Moved “${d.title}” to Trash`);
       }
       return true;
@@ -839,12 +1041,17 @@ class Library {
         const c = this.getColRow(d.collection_id);
         if (c.deleted_at) await this._restoreCollectionRow(c);
         const c2 = this.getColRow(d.collection_id);
-        const folder = S.uniqueSegment(this.collectionPath(c2), d.folder, this.takenDocFolders(c2.id));
+        const folder = this.uniqueDocSegment(c2, d.folder, d.id);
         const src = d.trash_folder ? S.resolveInside(this.trashDir, d.trash_folder) : null;
-        const dest = S.resolveInside(this.collectionPath(c2), folder);
-        if (src && fs.existsSync(src)) await S.moveDir(src, dest); else fs.mkdirSync(dest, { recursive: true });
+        if (d.in_folder !== 0) {
+          const dest = S.resolveInside(this.collectionPath(c2), folder);
+          if (src && fs.existsSync(src)) await S.moveDir(src, dest); else fs.mkdirSync(dest, { recursive: true });
+        } else if (src && fs.existsSync(src)) {
+          await this._moveDocFiles(d, src, this.collectionPath(c2));
+          try { fs.rmdirSync(src); } catch { /* something else is in there: keep it */ }
+        }
         this.db.run('UPDATE documents SET deleted_at=NULL, trash_folder=NULL, folder=$f, updated_at=$t WHERE id=$id', { f: folder, t: now(), id: d.id });
-        if (folder !== d.folder) await this._afterPagesChanged(d.id, { pdf: false });
+        await this._afterPagesChanged(d.id, { pdf: folder !== d.folder ? false : true });
         this.log('trash', `Restored “${d.title}”`);
       }
       return true;
@@ -911,7 +1118,7 @@ class Library {
       for (const id of ids) {
         const d = this.mustDoc(id);
         const c = this.getColRow(d.collection_id);
-        const outDir = flat ? destDir : path.join(destDir, c.folder, d.folder);
+        const outDir = flat ? destDir : d.in_folder === 0 ? path.join(destDir, c.folder) : path.join(destDir, c.folder, d.folder);
         fs.mkdirSync(outDir, { recursive: true });
         const pick = (name) => { const ext = path.extname(name); return S.uniqueSegment(outDir, name.slice(0, name.length - ext.length), [], ext) + ext; };
         if (jpg) {
@@ -944,7 +1151,9 @@ class Library {
     const live = 'd.deleted_at IS NULL AND c.deleted_at IS NULL';
     const docs = g(`SELECT COUNT(*) n FROM documents d JOIN collections c ON c.id=d.collection_id WHERE ${live}`).n;
     const pages = g(`SELECT COUNT(*) n, COALESCE(SUM(p.file_size),0) s FROM pages p JOIN documents d ON d.id=p.document_id JOIN collections c ON c.id=d.collection_id WHERE ${live} AND p.status='ok'`);
-    const pdfs = g(`SELECT COUNT(*) n, COALESCE(SUM(d.pdf_size),0) s FROM documents d JOIN collections c ON c.id=d.collection_id WHERE ${live} AND d.pdf_status IN ('ok','stale')`);
+    const docPdfs = g(`SELECT COUNT(*) n, COALESCE(SUM(d.pdf_size),0) s FROM documents d JOIN collections c ON c.id=d.collection_id WHERE ${live} AND d.pdf_status IN ('ok','stale')`);
+    const colPdfs = g("SELECT COUNT(*) n, COALESCE(SUM(pdf_size),0) s FROM collections WHERE deleted_at IS NULL AND pdf_status IN ('ok','stale')");
+    const pdfs = { n: docPdfs.n + colPdfs.n, s: docPdfs.s + colPdfs.s };
     const cols = g('SELECT COUNT(*) n FROM collections WHERE deleted_at IS NULL').n;
     const people = g("SELECT COUNT(*) n FROM collections WHERE deleted_at IS NULL AND kind='person'").n;
     const missing = g(`SELECT COUNT(*) n FROM pages p JOIN documents d ON d.id=p.document_id JOIN collections c ON c.id=d.collection_id WHERE ${live} AND p.status='missing'`).n;

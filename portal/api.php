@@ -192,7 +192,7 @@ try {
 
     case 'dv.request': {
       $a = ss_auth('device');
-      $kind = ss_param('kind') === 'page' ? 'page' : 'pdf';
+      $kind = in_array(ss_param('kind'), ['page', 'pdf', 'colpdf'], true) ? ss_param('kind') : 'pdf';
       $ref = (int) ss_param('refId', 0);
       if ($ref <= 0) ss_fail('Bad request');
       // reuse a pending/ready request for the same file

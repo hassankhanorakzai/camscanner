@@ -55,6 +55,8 @@ export default async function viewer(view, [id]) {
       { label: 'Move to another collection…', icon: 'move', onClick: async () => { if (await moveDialog([doc.id])) load(); } },
       { label: 'Open PDF in default app', icon: 'external', disabled: !doc.pdfFile, onClick: () => api('files:open', doc.id, 'pdf').catch((e) => toast(e.message, 'error')) },
       { label: 'Open page in default app', icon: 'external', disabled: !page(), onClick: () => api('files:open', doc.id, 'page', page().id).catch((e) => toast(e.message, 'error')) },
+      { label: `PDF of all ${doc.collectionName}'s documents`, icon: 'files', onClick: () => api('collections:openPdf', doc.collectionId).catch((e) => toast(e.message, 'error')) },
+      { label: 'Print as CNIC cards', icon: 'printer', disabled: !doc.pages.length, onClick: () => navigate(`#/cnic?doc=${doc.id}`) },
       { label: 'Regenerate PDF', icon: 'refresh', disabled: !doc.pages.length, onClick: async () => { await api('documents:regeneratePdf', doc.id); toast('PDF regenerated', 'success'); load(); } },
       '-',
       { label: 'Move to Trash', icon: 'trash', danger: true, onClick: async () => {

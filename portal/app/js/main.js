@@ -100,7 +100,7 @@ async function route(soft = false) {
   const token = (routeToken = {});
   const box = document.createElement('div');
   renderTarget = box;
-  const views = { home, person, doc, scan: scanPick, capture, outbox, settings };
+  const views = { home, person, doc, scan: scanPick, capture, outbox, settings, cnic: cnicView };
   let undo = null;
   try { undo = (await (views[name] || home)(id)) || null; } catch (e) { box.append(h('div', { class: 'banner err' }, e.message)); }
   if (token !== routeToken) { undo?.(); return; } // a newer navigation won
@@ -184,6 +184,10 @@ async function person(id) {
   put(
     h('div', { class: 'mhead' }, h('a', { href: '#/home', class: 'btn ghost icon' }, icon('chevL')), h('div', { class: 'grow' }, h('h2', {}, name),
       h('div', { class: 'small muted' }, pending ? 'New · waiting for office PC' : `${fmt.plural(docs.length, 'document')}${off ? ' · offline' : ''}`)), more),
+    c && docs.length ? h('div', { class: 'mpad row wrap' },
+      h('button', { class: 'btn', id: 'personPdf', onclick: (e) => openPdfFile({ kind: 'colpdf', ref: c.id, version: `${c.updatedAt}-${c.pageCount}`, title: c.name }, e.currentTarget) }, icon('file'), 'PDF (all)'),
+      h('button', { class: 'btn', onclick: (e) => openPdfFile({ kind: 'colpdf', ref: c.id, version: `${c.updatedAt}-${c.pageCount}`, title: c.name }, e.currentTarget, true) }, icon('share'), 'Share'),
+      h('button', { class: 'btn', onclick: () => { location.hash = `#/cnic/c${c.id}`; } }, icon('printer'), 'Print CNIC')) : null,
     c?.notes ? h('p', { class: 'mpad-x muted small' }, c.notes) : null,
     h('div', { class: 'mlist' }, waiting.map(pendingRow), docs.map((d) => docRow(d)),
       !docs.length && !waiting.length ? h('div', { class: 'empty' }, h('p', {}, 'No documents yet.'), h('p', { class: 'small' }, 'Tap Scan, take a photo, crop, Done — then scan the next one.')) : null),
@@ -213,7 +217,8 @@ async function doc(id) {
       h('button', { class: 'btn primary', disabled: !d.pages.length, onclick: (e) => openPdf(d, e.currentTarget) }, icon('file'), 'Open PDF'),
       h('button', { class: 'btn', disabled: !d.pages.length, onclick: (e) => openPdf(d, e.currentTarget, true) }, icon('share'), 'Share'),
       h('button', { class: `btn ${S.offline.isDoc(d) ? 'active' : ''}`, onclick: () => S.offline.toggleDoc(d.id) }, icon('download'), S.offline.isDoc(d) ? 'Offline ✓' : 'Keep offline'),
-      h('button', { class: 'btn', onclick: () => startScan({ docId: d.id, docTitle: d.title, colId: d.collectionId, colName: c?.name || '' }) }, icon('plus'), 'Add pages')),
+      h('button', { class: 'btn', onclick: () => startScan({ docId: d.id, docTitle: d.title, colId: d.collectionId, colName: c?.name || '' }) }, icon('plus'), 'Add pages'),
+      h('button', { class: 'btn', disabled: !d.pages.length, onclick: () => { location.hash = `#/cnic/d${d.id}`; } }, icon('printer'), 'Print CNIC')),
     status,
     (d.tags || []).length ? h('div', { class: 'mpad-x badges' }, d.tags.map((t) => h('span', { class: 'badge tag' }, t))) : null,
     d.notes ? h('p', { class: 'mpad-x small' }, d.notes) : null,
@@ -227,12 +232,14 @@ function notesDialog(d) {
 
 function waitText(ms) { return S.state.pcOnline ? `Waiting for the office PC… ${Math.round(ms / 1000)}s` : 'The office PC seems to be off. Keep this open, or try later.'; }
 
-async function openPdf(d, btn, share = false) {
+const openPdf = (d, btn, share = false) => openPdfFile({ kind: 'pdf', ref: d.id, version: d.updatedAt, title: d.title }, btn, share);
+async function openPdfFile(f, btn, share = false) {
   const old = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
   const ac = new AbortController();
   const m = modal({ title: 'Getting PDF', body: h('div', { class: 'col center' }, h('span', { class: 'spinner' }), h('div', { class: 'muted small', id: 'waitMsg' }, 'Contacting the office PC…')), actions: [{ label: 'Cancel', onClick: () => ac.abort() }] });
+  const d = { title: f.title };
   try {
-    const blob = await S.getFile('pdf', d.id, d.updatedAt, { signal: ac.signal, onWait: (ms) => { const w = document.getElementById('waitMsg'); if (w) w.textContent = waitText(ms); } });
+    const blob = await S.getFile(f.kind, f.ref, f.version, { signal: ac.signal, onWait: (ms) => { const w = document.getElementById('waitMsg'); if (w) w.textContent = waitText(ms); } });
     m.close();
     const file = new File([blob], `${d.title.replace(/[^\w\- ]+/g, '_')}.pdf`, { type: 'application/pdf' });
     if (share && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: d.title }).catch(() => {}); return; }
@@ -459,6 +466,37 @@ function pendingRow(it) {
     h('div', { class: 'small' }, statusLabel[it.status] || it.status, it.status === 'uploading' ? ` ${Math.round((it.progress || 0) * 100)}%` : '')));
 }
 
+// ---------------------------------------------------------------- CNIC print sheet
+async function cnicView(target = '') {
+  const frame = h('iframe', { src: 'cnic.html', class: 'mframe', title: 'CNIC print' });
+  const msg = h('div', { class: 'small muted mpad-x' });
+  const back = target.startsWith('d') ? `#/doc/${target.slice(1)}` : target.startsWith('c') ? `#/person/${target.slice(1)}` : '#/settings';
+  put(h('div', { class: 'mhead' }, h('a', { href: back, class: 'btn ghost icon' }, icon('chevL')), h('h2', {}, 'CNIC Print')), msg, frame);
+  let ready = null;
+  const isReady = new Promise((r) => { ready = r; });
+  const onMsg = (e) => {
+    if (e.source !== frame.contentWindow) return;
+    if (e.data?.type === 'smartscan-cnic-ready') ready();
+    if (e.data?.type === 'smartscan-cards-placed') msg.textContent = e.data.placed ? `${e.data.placed} card(s) placed. Tap a card to adjust, then Print.` : 'No empty slot left.';
+  };
+  window.addEventListener('message', onMsg);
+  if (target) {
+    const pages = [];
+    if (target.startsWith('d')) { const d = S.findDoc(target.slice(1)); if (d) d.pages.forEach((p) => pages.push({ p, title: d.title })); }
+    else { const cid = Number(target.slice(1)); for (const d of (S.state.catalog?.documents || []).filter((x) => x.collectionId === cid).sort((a, b) => a.createdAt - b.createdAt)) d.pages.forEach((p) => pages.push({ p, title: d.title })); }
+    (async () => {
+      const images = [];
+      for (let i = 0; i < pages.length; i++) {
+        msg.textContent = `Getting scan ${i + 1} of ${pages.length} from the office PC…`;
+        try { const b = await S.getFile('page', pages[i].p.id, pages[i].p.v); images.push({ bytes: await b.arrayBuffer(), name: `${pages[i].title}.jpg`, type: 'image/jpeg' }); } catch (e) { msg.textContent = e.message; }
+      }
+      await isReady;
+      if (images.length) frame.contentWindow.postMessage({ type: 'smartscan-cards', images }, location.origin);
+    })();
+  }
+  return () => window.removeEventListener('message', onMsg);
+}
+
 // ---------------------------------------------------------------- outbox
 async function outbox() {
   const items = await S.outboxAll();
@@ -487,6 +525,7 @@ async function settings() {
       est ? [h('div', { class: 'k' }, 'Space used'), h('div', { class: 'v' }, fmt.bytes(est.usage))] : null)),
     h('div', { class: 'mpad col' },
       h('label', { class: 'field' }, 'Default scan filter', (() => { const s = h('select', { class: 'input' }, [['enhance', 'Magic colour'], ['original', 'Original'], ['gray', 'Grayscale'], ['bw', 'Black & white']].map(([v, l]) => h('option', { value: v, selected: v === (localStorage.getItem('ss.filter') || 'enhance') }, l))); s.addEventListener('change', () => localStorage.setItem('ss.filter', s.value)); return s; })()),
+      h('button', { class: 'btn block', onclick: () => { location.hash = '#/cnic'; } }, icon('printer'), 'CNIC print sheet'),
       h('button', { class: 'btn block', onclick: () => { S.refresh(); toast('Refreshing…', 'info', 1200); } }, icon('refresh'), 'Refresh now'),
       h('button', { class: 'btn block', onclick: async () => { const { store } = await import('./net.js'); await store.clear('files'); toast('Offline copies removed', 'success'); } }, icon('trash'), 'Remove offline copies'),
       h('button', { class: 'btn block danger', onclick: async () => {

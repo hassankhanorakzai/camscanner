@@ -164,10 +164,8 @@ async function reconcile(lib, { regeneratePdfs = true } = {}) {
       if (!fs.existsSync(colDir)) continue;
       const entries = listEntries(colDir);
       const subdirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
-      const loose = entries.filter((e) => e.isFile() && (S.isImageFile(e.name) || S.isPdfFile(e.name))).map((e) => e.name);
-      for (const f of loose) report.skipped.push(`Documents/${c.folder}/${f} — put files inside a document folder to import them`);
       const sdLower = new Map(subdirs.map((d) => [d.toLowerCase(), d]));
-      const docs = db.all('SELECT * FROM documents WHERE collection_id=$c AND deleted_at IS NULL', { c: c.id });
+      const docs = db.all('SELECT * FROM documents WHERE collection_id=$c AND deleted_at IS NULL AND in_folder<>0', { c: c.id });
       const used = new Set();
       const missingDocs = [];
       for (const d of docs) {
@@ -189,7 +187,7 @@ async function reconcile(lib, { regeneratePdfs = true } = {}) {
       for (const sub of unknown) {
         const files = listEntries(path.join(colDir, sub)).filter((e) => e.isFile() && (S.isImageFile(e.name) || S.isPdfFile(e.name)));
         if (!files.length) continue; // empty folders are ignored until they hold something
-        const d = lib._insertDocument(c, { title: humanName(sub), docType: 'Other', source: 'imported', folder: sub });
+        const d = lib._insertDocument(c, { title: humanName(sub), docType: 'Other', source: 'imported', folder: sub, inFolder: true });
         report.addedDocuments.push(`${c.name} / ${d.title}`);
         lib.log('sync', `Imported folder ${c.folder}/${sub} as a document`);
         changedAnything = true;
@@ -198,14 +196,22 @@ async function reconcile(lib, { regeneratePdfs = true } = {}) {
 
     // ---- 3. files inside each document folder ----
     const liveDocs = db.all('SELECT d.* FROM documents d JOIN collections c ON c.id=d.collection_id WHERE d.deleted_at IS NULL AND c.deleted_at IS NULL');
+    const flatCtx = new Map(); // collection id -> files in the person's folder + names owned by each document
     for (const d of liveDocs) {
       try {
-        const changed = await reconcileDocument(lib, d, report);
+        const changed = await reconcileDocument(lib, d, report, d.in_folder === 0 ? flatContext(lib, d, flatCtx) : null);
         if (changed.pages) await lib._afterPagesChanged(d.id, { pdf: regeneratePdfs });
         else if (changed.pdfMissing && regeneratePdfs && lib.getSettings().autoPdf) { await lib._buildPdf(d.id); report.pdfRegenerated++; }
         if (changed.pages || changed.pdfMissing) changedAnything = true;
       } catch (e) { report.errors.push(`${d.title}: ${e.message}`); }
     }
+
+    // ---- 4. new files dropped straight into a person's folder (one folder per person) ----
+    for (const c of db.all('SELECT * FROM collections WHERE deleted_at IS NULL')) {
+      try { if (await importLooseFiles(lib, c, report)) changedAnything = true; } catch (e) { report.errors.push(`${c.name}: ${e.message}`); }
+      if (c.pdf_file && !fs.existsSync(path.join(lib.collectionPath(c), c.pdf_file))) { lib.dirtyCols.add(c.id); report.pdfRegenerated++; changedAnything = true; }
+    }
+    if (regeneratePdfs) await lib._flushPersonPdfs();
 
     report.finishedAt = now();
     if (changedAnything) {
@@ -216,7 +222,24 @@ async function reconcile(lib, { regeneratePdfs = true } = {}) {
   });
 }
 
-async function reconcileDocument(lib, d, report) {
+/** For documents that live directly in the person's folder: which names belong to someone else. */
+function flatContext(lib, d, cache) {
+  if (!cache.has(d.collection_id)) {
+    const c = lib.getColRow(d.collection_id);
+    const owner = new Map();
+    const own = (name, id) => { if (name) owner.set(name.toLowerCase(), id); };
+    for (const x of lib.db.all('SELECT id, pdf_file FROM documents WHERE collection_id=$c AND deleted_at IS NULL AND in_folder=0', { c: c.id })) {
+      own(x.pdf_file, x.id);
+      for (const p of lib.db.all('SELECT file FROM pages WHERE document_id=$d', { d: x.id })) own(p.file, x.id);
+      for (const a of lib.db.all('SELECT file FROM attachments WHERE document_id=$d', { d: x.id })) own(a.file, x.id);
+    }
+    own(c.pdf_file || lib.personPdfName(c), -1);
+    cache.set(d.collection_id, owner);
+  }
+  return { owner: cache.get(d.collection_id), docId: d.id };
+}
+
+async function reconcileDocument(lib, d, report, flat = null) {
   const db = lib.db;
   const dir = lib.documentPath(d);
   const result = { pages: false, pdfMissing: false };
@@ -225,7 +248,9 @@ async function reconcileDocument(lib, d, report) {
     if (n) result.pages = false;
     return result;
   }
-  const files = listEntries(dir).filter((e) => e.isFile()).map((e) => e.name);
+  let files = listEntries(dir).filter((e) => e.isFile()).map((e) => e.name);
+  // in a shared person folder only look at files that are not another document's
+  if (flat) files = files.filter((f) => { const o = flat.owner.get(f.toLowerCase()); return o === undefined || o === flat.docId; });
   const fileLower = new Map(files.map((f) => [f.toLowerCase(), f]));
   const pages = db.all('SELECT * FROM pages WHERE document_id=$d ORDER BY position', { d: d.id });
   const claimed = new Set();
@@ -283,7 +308,8 @@ async function reconcileDocument(lib, d, report) {
   const existingShas = new Set(db.all("SELECT sha256 FROM pages WHERE document_id=$d AND status='ok'", { d: d.id }).map((r) => r.sha256));
   let pos = db.get('SELECT COALESCE(MAX(position),0) n FROM pages WHERE document_id=$d', { d: d.id }).n;
   const sortedNew = [...hashes.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  for (const f of sortedNew) {
+  // in a shared person folder new files become their own documents (see importLooseFiles)
+  for (const f of flat ? [] : sortedNew) {
     const h = hashes.get(f);
     if (existingShas.has(h.sha)) { report.duplicatesSkipped.push(`${d.folder}/${f}`); continue; }
     const full = path.join(dir, f);
@@ -309,6 +335,10 @@ async function reconcileDocument(lib, d, report) {
     result.pdfMissing = true;
   } else if (!pdfName && !pages.length && pdfs.length === 0) { /* nothing */ }
   const atts = db.all('SELECT * FROM attachments WHERE document_id=$d', { d: d.id });
+  if (flat) {
+    for (const a of atts) if (!fileLower.has(a.file.toLowerCase())) db.run('DELETE FROM attachments WHERE id=$id', { id: a.id });
+    return result;
+  }
   const attLower = new Map(atts.map((a) => [a.file.toLowerCase(), a]));
   for (const f of pdfs) {
     if (ourPdf && f.toLowerCase() === ourPdf.toLowerCase()) continue;
@@ -326,6 +356,59 @@ async function reconcileDocument(lib, d, report) {
   for (const a of attLower.values()) db.run('DELETE FROM attachments WHERE id=$id', { id: a.id }); // the user removed it
   if (report.attachmentsAdded) db.run('UPDATE documents SET updated_at=$t WHERE id=$id', { t, id: d.id });
   return result;
+}
+
+/**
+ * Images/PDFs put directly into a person's folder (in Explorer) that no document owns yet:
+ * each becomes its own document (the file keeps its name).
+ */
+async function importLooseFiles(lib, c, report) {
+  const db = lib.db;
+  const dir = lib.collectionPath(c);
+  if (!fs.existsSync(dir)) return false;
+  const owned = new Set();
+  for (const d of db.all('SELECT id, pdf_file FROM documents WHERE collection_id=$c AND in_folder=0 AND deleted_at IS NULL', { c: c.id })) {
+    if (d.pdf_file) owned.add(d.pdf_file.toLowerCase());
+    for (const p of db.all('SELECT file FROM pages WHERE document_id=$d', { d: d.id })) owned.add(p.file.toLowerCase());
+    for (const a of db.all('SELECT file FROM attachments WHERE document_id=$d', { d: d.id })) owned.add(a.file.toLowerCase());
+  }
+  owned.add((c.pdf_file || lib.personPdfName(c)).toLowerCase());
+  const shas = new Set(db.all("SELECT p.sha256 FROM pages p JOIN documents d ON d.id=p.document_id WHERE d.collection_id=$c AND d.deleted_at IS NULL AND p.status='ok'", { c: c.id }).map((r) => r.sha256));
+  const t = now();
+  let changed = false;
+  const files = listEntries(dir).filter((e) => e.isFile() && (S.isImageFile(e.name) || S.isPdfFile(e.name)) && !owned.has(e.name.toLowerCase())).map((e) => e.name)
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  for (const f of files) {
+    const full = path.join(dir, f);
+    let st;
+    try { st = fs.statSync(full); } catch { continue; }
+    if (t - st.mtimeMs < SETTLE_MS || st.size === 0) continue;
+    const base = f.replace(/\.[^.]+$/, '');
+    if (S.isPdfFile(f)) {
+      const d = lib._insertDocument(c, { title: humanName(base), docType: 'Other', source: 'imported', inFolder: false });
+      db.run("UPDATE documents SET pdf_file=$f, pdf_size=$s, pdf_status='ok' WHERE id=$id", { f, s: st.size, id: d.id });
+      report.addedDocuments.push(`${c.name} / ${f}`);
+      changed = true;
+      continue;
+    }
+    const buf = await fsp.readFile(full);
+    const sha = S.sha256Buf(buf);
+    if (shas.has(sha)) { report.duplicatesSkipped.push(`${c.folder}/${f}`); continue; }
+    const type = S.detectImageType(buf);
+    if (type !== 'jpeg' && type !== 'png') { report.skipped.push(`${c.folder}/${f} — not a valid JPG/PNG`); continue; }
+    const info = lib.imaging.imageInfo(buf) || {};
+    const d = lib._insertDocument(c, { title: humanName(base), docType: 'Other', source: 'imported', inFolder: false });
+    const r = db.run(`INSERT INTO pages(document_id,position,file,managed,width,height,file_size,mtime,sha256,phash,status,created_at,updated_at)
+      VALUES($d,1,$f,0,$w,$h,$s,$m,$sha,$ph,'ok',$t,$t)`, { d: d.id, f, w: info.width || null, h: info.height || null, s: st.size, m: Math.round(st.mtimeMs), sha, ph: lib.safeHash(buf), t });
+    await lib.writeThumb(r.id, buf);
+    shas.add(sha);
+    lib.dirtyCols.add(c.id);
+    report.addedDocuments.push(`${c.name} / ${f}`);
+    report.addedPages++;
+    changed = true;
+  }
+  if (changed) lib.log('sync', `Imported ${files.length} file(s) added to ${c.folder}`);
+  return changed;
 }
 
 /** Drop database records for pages whose files were deleted outside the app. */

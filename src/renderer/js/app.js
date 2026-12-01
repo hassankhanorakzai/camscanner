@@ -14,6 +14,7 @@ const routes = {
   storage: () => import('./views/storage.js'),
   settings: () => import('./views/settings.js'),
   portal: () => import('./views/portal.js'),
+  cnic: () => import('./views/cnic.js'),
 };
 
 const NAV = [
@@ -23,6 +24,7 @@ const NAV = [
   ['collections', 'People / Collections', 'users'],
   ['recent', 'Recent Scans', 'clock'],
   ['favorites', 'Favorites', 'star'],
+  ['cnic', 'CNIC Print', 'printer'],
   ['trash', 'Trash', 'trash'],
   '-',
   ['portal', 'Phone & Web', 'phone'],

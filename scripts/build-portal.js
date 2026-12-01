@@ -17,6 +17,8 @@ copy('src/renderer/js/scan/cv.js', 'app/js/scan/cv.js');
 copy('src/renderer/js/scan/editor.js', 'app/js/scan/editor.js');
 copy('src/renderer/worker/cv-worker.js', 'app/worker/cv-worker.js');
 copy('src/renderer/css/app.css', 'app/css/base.css');
+copy('src/renderer/tools/cnic-print.html', 'app/cnic.html');
+copy('src/renderer/tools/cnic-print.js', 'app/cnic-print.js');
 copy(path.relative(ROOT, path.join(path.dirname(require.resolve('@techstark/opencv-js/package.json')), 'dist', 'opencv.js')), 'app/vendor/opencv.js');
 
 if (process.argv.includes('--no-zip')) { console.log(`Portal folder: ${DEST}`); process.exit(0); }

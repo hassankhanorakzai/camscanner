@@ -53,3 +53,4 @@ body { background: var(--bg); font-size: 15px; }
 .mrow-btn { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--border); text-align: left; font: inherit; color: inherit; }
 .mmain { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
 .mgrid .mthumb .spinner { color: var(--primary); }
+.mframe { display: block; width: 100%; height: calc(100vh - 200px - env(safe-area-inset-bottom)); border: 0; background: #fff; }

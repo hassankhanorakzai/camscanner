@@ -209,7 +209,7 @@ class PortalLink {
   // ---------- catalog & thumbnails
   buildCatalog() {
     const lib = this.lib;
-    const collections = lib.listCollections({}).map((c) => ({ id: c.id, name: c.name, kind: c.kind, notes: c.notes, favorite: c.favorite, updatedAt: c.updatedAt }));
+    const collections = lib.listCollections({}).map((c) => ({ id: c.id, name: c.name, kind: c.kind, notes: c.notes, favorite: c.favorite, updatedAt: c.updatedAt, pageCount: c.pageCount, pdfSize: c.pdfSize }));
     const docs = lib.listDocuments({ limit: 10000 });
     const pages = lib.db.all("SELECT p.id, p.document_id, p.position, p.width, p.height, p.updated_at, p.file_size FROM pages p JOIN documents d ON d.id=p.document_id WHERE d.deleted_at IS NULL AND p.status='ok' ORDER BY p.document_id, p.position");
     const byDoc = new Map();
@@ -326,7 +326,12 @@ class PortalLink {
     for (const r of items) {
       try {
         let buf;
-        if (r.kind === 'pdf') {
+        if (r.kind === 'colpdf') {
+          const c = this.lib.getCollection(r.ref_id);
+          const f = c.pdfFile && c.pdfStatus === 'ok' ? require('node:path').join(c.path, c.pdfFile) : null;
+          buf = f && fs.existsSync(f) ? await fsp.readFile(f) : await this.lib.personPdfBytes(r.ref_id);
+          if (!buf) throw new AppError('This person has no scanned pages yet.');
+        } else if (r.kind === 'pdf') {
           const d = this.lib.getDocument(r.ref_id);
           if (d.pdfFile && d.pdfStatus === 'ok' && fs.existsSync(d.pdfPath)) buf = await fsp.readFile(d.pdfPath);
           else buf = await this.lib.pdfPreviewBytes(r.ref_id);

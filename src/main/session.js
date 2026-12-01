@@ -81,6 +81,8 @@ class Session {
       this.portal = new PortalLink(lib, { seal: (x) => this.seal(x), unseal: (x) => this.unseal(x), imaging: this.imaging, onState: (st) => this.notify('portal:state', st) });
       this.portal.start();
       try { if (lib.getSettings().autoBackup) lib.autoBackup(); } catch (e) { lib.log('error', `Automatic backup failed: ${e.message}`); }
+      // libraries from older versions: move each document's files into its person's folder (files are moved, never deleted)
+      if (lib.needsLayout()) lib.applyLayout().catch((e) => lib.log('error', `Reorganising folders failed: ${e.message}`));
     } catch (e) {
       this.lib = null;
       this.libState = e.code === 'STORAGE_OFFLINE' ? 'offline' : e.code === 'STORAGE_FOREIGN' ? 'foreign' : 'error';

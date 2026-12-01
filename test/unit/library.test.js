@@ -11,9 +11,18 @@ const { pageSize } = require('../../src/main/pdf');
 const { PDFDocument } = require('pdf-lib');
 const { imaging, fixture, tmpDir } = require('./helpers');
 
+/** Library in the classic layout: a sub-folder + PDF per document. */
 function newLib(root = path.join(tmpDir(), 'SmartScan', 'Users', 'User_001_ali')) {
-  return new Library({ root, userId: 1, libraryId: 'lib-1', username: 'ali' }, imaging).open();
+  const lib = new Library({ root, userId: 1, libraryId: 'lib-1', username: 'ali' }, imaging).open();
+  lib.setSettings({ folderLayout: 'document', pdfPerDocument: true, pdfPerPerson: false });
+  return lib;
 }
+/** Library with the default layout: one folder per person + one PDF per person. */
+function personLib() {
+  return new Library({ root: path.join(tmpDir(), 'SmartScan', 'Users', 'User_001_ali'), userId: 1, libraryId: 'lib-1', username: 'ali' }, imaging).open();
+}
+const pdfPages = async (file) => (await PDFDocument.load(fs.readFileSync(file))).getPages().map((p) => p.getSize());
+const ls = (dir) => fs.readdirSync(dir).filter((f) => !f.startsWith('.')).sort();
 
 test('safe names and path traversal protection', () => {
   assert.equal(S.safeSegment('Muhammad Ali'), 'Muhammad_Ali');
@@ -213,4 +222,73 @@ test('accounts: hashing, lockout, remember token', async () => {
   const u2 = await acc.register({ username: 'sara', password: 'secret123', baseDir: dir });
   assert.notEqual(u2.libraryPath, u.libraryPath);
   acc.close();
+});
+
+test('one folder per person: all scans + one PDF of everything', async () => {
+  const lib = personLib();
+  const col = await lib.createCollection({ name: 'Hassan' });
+  const dir = path.join(lib.docsDir, 'Hassan');
+  const cnic = await lib.createDocument({ collectionId: col.id, title: 'CNIC', pages: [{ jpg: fixture('cnic.jpg') }, { jpg: fixture('passport.jpg') }] });
+  const rec = await lib.createDocument({ collectionId: col.id, title: 'Receipt', pages: [{ jpg: fixture('receipt.jpg') }] });
+  assert.deepEqual(ls(dir), ['CNIC_Page_01.jpg', 'CNIC_Page_02.jpg', 'Hassan.pdf', 'Receipt_Page_01.jpg'], 'no sub-folders, one PDF');
+  let sizes = await pdfPages(path.join(dir, 'Hassan.pdf'));
+  assert.equal(sizes.length, 3, 'person PDF holds every page');
+  assert.ok(Math.abs(sizes[0].width / sizes[0].height - 856 / 540) < 0.001 && Math.abs(sizes[2].width / sizes[2].height - 300 / 1100) < 0.001, 'each page keeps its own size');
+  assert.equal(lib.getCollection(col.id).pdfFile, 'Hassan.pdf');
+
+  // same title again -> unique file names in the same folder
+  const cnic2 = await lib.createDocument({ collectionId: col.id, title: 'CNIC', pages: [{ jpg: fixture('photo.png') }] });
+  assert.ok(ls(dir).includes('CNIC_2_Page_01.jpg'));
+  // rename only renames that document's files
+  await lib.updateDocument(cnic.id, { title: 'ID Card' });
+  assert.deepEqual(ls(dir), ['CNIC_2_Page_01.jpg', 'Hassan.pdf', 'ID_Card_Page_01.jpg', 'ID_Card_Page_02.jpg', 'Receipt_Page_01.jpg']);
+  // delete moves only that document's files to Trash; restore brings them back; PDF follows
+  await lib.deleteDocuments([rec.id]);
+  assert.ok(!ls(dir).includes('Receipt_Page_01.jpg'));
+  assert.equal((await pdfPages(path.join(dir, 'Hassan.pdf'))).length, 3);
+  await lib.restoreDocuments([rec.id]);
+  assert.ok(ls(dir).includes('Receipt_Page_01.jpg'));
+  assert.equal((await pdfPages(path.join(dir, 'Hassan.pdf'))).length, 4);
+  // move a document to another person
+  const other = await lib.createCollection({ name: 'Khan' });
+  await lib.updateDocument(cnic2.id, { collectionId: other.id });
+  assert.deepEqual(ls(path.join(lib.docsDir, 'Khan')), ['CNIC_2_Page_01.jpg', 'Khan.pdf']);
+  assert.equal((await pdfPages(path.join(dir, 'Hassan.pdf'))).length, 3);
+  // renaming the person renames the folder and the PDF
+  await lib.updateCollection(col.id, { name: 'Hassan Khan' });
+  assert.ok(fs.existsSync(path.join(lib.docsDir, 'Hassan_Khan', 'Hassan_Khan.pdf')));
+
+  // files added in Explorer become documents; a deleted person PDF is rebuilt
+  const hk = path.join(lib.docsDir, 'Hassan_Khan');
+  fs.copyFileSync(path.join(__dirname, '..', 'fixtures', 'card_photo.jpg'), path.join(hk, 'license.jpg'));
+  const old = Date.now() / 1000 - 60; fs.utimesSync(path.join(hk, 'license.jpg'), old, old);
+  fs.rmSync(path.join(hk, 'Hassan_Khan.pdf'));
+  const r = await reconcile(lib);
+  assert.equal(r.addedDocuments.length, 1);
+  assert.ok(lib.listDocuments({ collectionId: col.id }).some((d) => d.title === 'license'));
+  assert.equal((await pdfPages(path.join(hk, 'Hassan_Khan.pdf'))).length, 4);
+  const again = await reconcile(lib);
+  assert.equal(again.addedDocuments.length + again.addedPages, 0, 'stable on second run');
+  lib.close();
+});
+
+test('existing sub-folder libraries are reorganised into one folder per person', async () => {
+  const lib = newLib(); // classic layout
+  const col = await lib.createCollection({ name: 'Hassan' });
+  await lib.createDocument({ collectionId: col.id, title: 'Scan A', pages: [{ jpg: fixture('cnic.jpg') }] });
+  await lib.createDocument({ collectionId: col.id, title: 'Scan B', pages: [{ jpg: fixture('passport.jpg') }, { jpg: fixture('receipt.jpg') }] });
+  const dir = path.join(lib.docsDir, 'Hassan');
+  fs.writeFileSync(path.join(dir, 'Scan_A', 'my-notes.txt'), 'keep me');
+  assert.deepEqual(ls(dir), ['Scan_A', 'Scan_B']);
+  await lib.changeSettings({ folderLayout: 'person', pdfPerPerson: true, pdfPerDocument: false });
+  assert.deepEqual(ls(dir), ['Hassan.pdf', 'Scan_A', 'Scan_A_Page_01.jpg', 'Scan_B_Page_01.jpg', 'Scan_B_Page_02.jpg']);
+  assert.deepEqual(ls(path.join(dir, 'Scan_A')), ['my-notes.txt'], 'unknown files are never deleted');
+  assert.ok(!fs.existsSync(path.join(dir, 'Scan_B')), 'empty document folders are removed');
+  assert.equal((await pdfPages(path.join(dir, 'Hassan.pdf'))).length, 3);
+  assert.ok(fs.readdirSync(path.join(lib.trashDir, '_Removed_pages'), { recursive: true }).some((f) => String(f).endsWith('.pdf')), 'old per-document PDFs went to Trash');
+  assert.equal(lib.needsLayout(), false);
+  // and back
+  await lib.changeSettings({ folderLayout: 'document' });
+  assert.deepEqual(ls(path.join(dir, 'Scan_B')), ['Scan_B_Page_01.jpg', 'Scan_B_Page_02.jpg']);
+  lib.close();
 });

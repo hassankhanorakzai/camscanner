@@ -96,7 +96,44 @@ function register({ session, getWindow, imaging, updater }) {
       app.setLoginItemSettings({ openAtLogin: !!patch.launchAtStartup, args: ['--hidden'] });
       delete patch.launchAtStartup;
     }
-    return l.setSettings(patch || {});
+    return l.changeSettings(patch || {});
+  });
+  handle('collections:pdf', (l, id) => l.rebuildPersonPdf(id));
+  // the PDF with all of a person's scans
+  const personPdf = async (l, id) => {
+    let c = l.getCollection(id);
+    let f = c.pdfFile ? path.join(c.path, c.pdfFile) : null;
+    if (!f || !fs.existsSync(f) || c.pdfStatus !== 'ok') { await l.rebuildPersonPdf(id); c = l.getCollection(id); f = c.pdfFile ? path.join(c.path, c.pdfFile) : null; }
+    return { c, f: f && fs.existsSync(f) ? f : null };
+  };
+  handle('collections:openPdf', async (l, id) => {
+    const { c, f } = await personPdf(l, id);
+    if (f) { const err = await shell.openPath(f); if (err) throw new S.AppError(err); return true; }
+    const bytes = await l.personPdfBytes(c.id); // PDFs per person switched off: show a temporary one
+    if (!bytes) throw new S.AppError('This person has no scanned pages yet.');
+    fs.mkdirSync(previewDir, { recursive: true });
+    const tmp = path.join(previewDir, `${c.folder}_${Date.now()}.pdf`);
+    await fsp.writeFile(tmp, bytes);
+    return openPdfWindow(tmp, c.name);
+  });
+  handle('collections:savePdf', async (l, id) => {
+    const c = l.getCollection(id);
+    const r = await dialog.showSaveDialog(win(), { defaultPath: path.join(app.getPath('downloads'), `${c.folder}.pdf`), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+    if (r.canceled) return null;
+    const bytes = await l.personPdfBytes(c.id);
+    if (!bytes) throw new S.AppError('This person has no scanned pages yet.');
+    await fsp.writeFile(r.filePath, bytes);
+    return r.filePath;
+  });
+  handle('collections:showFolder', (l, id) => { const c = l.getCollection(id); const err = shell.openPath(c.path); return err.then((e) => { if (e) throw new S.AppError(e); return true; }); });
+  handle('collections:pageImages', async (l, id) => {
+    // every scanned page of a person (used by CNIC printing)
+    const out = [];
+    for (const d of l.listDocuments({ collectionId: id, sort: 'created' }).reverse()) {
+      const doc = l.getDocument(d.id);
+      for (const p of doc.pages) if (p.status === 'ok') out.push({ docId: d.id, title: d.title, pageId: p.id, version: p.version, width: p.width, height: p.height });
+    }
+    return out;
   });
 
   // ---------- collections ----------

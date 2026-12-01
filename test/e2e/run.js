@@ -144,10 +144,12 @@ async function importAndSave(page, files, { collectionName, title, newCollection
     await page.waitForSelector('.viewer', { timeout: 60000 });
     await page.waitForTimeout(500);
     await shot(page, 'viewer');
-    const docDir = path.join(userRoot, 'Documents', 'Muhammad_Ali', 'CNIC');
+    const docDir = path.join(userRoot, 'Documents', 'Muhammad_Ali');
+    await waitUntil(page, async () => true);
+    for (let i = 0; i < 20 && !fs.existsSync(path.join(docDir, 'Muhammad_Ali.pdf')); i++) await page.waitForTimeout(250);
     const files = fs.readdirSync(docDir).sort();
-    assert.deepStrictEqual(files, ['CNIC.pdf', 'CNIC_Page_01.jpg', 'CNIC_Page_02.jpg']);
-    log(`saved real files: ${files.join(', ')}`);
+    assert.deepStrictEqual(files, ['CNIC_Page_01.jpg', 'CNIC_Page_02.jpg', 'Muhammad_Ali.pdf']);
+    log(`one folder per person: Documents/Muhammad_Ali/{${files.join(', ')}}`);
 
     // Verify that the card kept its real proportions and the PDF pages differ in size
     const { imageInfo } = require('../../src/main/images');
@@ -158,7 +160,7 @@ async function importAndSave(page, files, { collectionName, title, newCollection
     assert.ok(Math.abs(cardRatio - 856 / 540) < 0.08, 'card ratio preserved');
     assert.ok(Math.abs(cert.width / cert.height - 1240 / 1754) < 0.06, 'certificate ratio preserved');
     assert.ok(card.width < 1300 && card.width > 700, 'card cropped (no background)');
-    const pdf = await PDFDocument.load(fs.readFileSync(path.join(docDir, 'CNIC.pdf')));
+    const pdf = await PDFDocument.load(fs.readFileSync(path.join(docDir, 'Muhammad_Ali.pdf')));
     const sizes = pdf.getPages().map((p) => p.getSize());
     assert.strictEqual(sizes.length, 2);
     assert.ok(Math.abs(sizes[0].width / sizes[0].height - cardRatio) < 0.01, 'PDF page 1 = card proportions');
@@ -181,8 +183,8 @@ async function importAndSave(page, files, { collectionName, title, newCollection
     await page.fill('.modal input.input', 'CNIC Card');
     await page.click('.modal-foot button:has-text("Save")');
     await page.waitForFunction(() => document.querySelector('#docTitle')?.textContent === 'CNIC Card');
-    const renamedDir = path.join(userRoot, 'Documents', 'Muhammad_Ali', 'CNIC_Card');
-    assert.ok(fs.existsSync(path.join(renamedDir, 'CNIC_Card.pdf')), 'renamed folder + pdf');
+    const renamedDir = path.join(userRoot, 'Documents', 'Muhammad_Ali');
+    assert.deepStrictEqual(fs.readdirSync(renamedDir).sort(), ['CNIC_Card_Page_01.jpg', 'CNIC_Card_Page_02.jpg', 'Muhammad_Ali.pdf'], 'renamed files');
     log('rename updates folder and files on disk');
 
     // reorder via API used by drag & drop
@@ -198,8 +200,8 @@ async function importAndSave(page, files, { collectionName, title, newCollection
 
     // ---- second document via new collection
     await importAndSave(page, ['passport.jpg', 'receipt.jpg'], { collectionName: 'Ahmed Khan', title: 'Passport', newCollection: true });
-    assert.ok(fs.existsSync(path.join(userRoot, 'Documents', 'Ahmed_Khan', 'Passport', 'Passport.pdf')));
-    log('new collection created from the save dialog');
+    assert.deepStrictEqual(fs.readdirSync(path.join(userRoot, 'Documents', 'Ahmed_Khan')).sort(), ['Ahmed_Khan.pdf', 'Passport_Page_01.jpg', 'Passport_Page_02.jpg']);
+    log('new person created from the save dialog');
 
     // ---- external file sync: drop a file into a folder in "Explorer"
     const extDir = path.join(userRoot, 'Documents', 'Ahmed_Khan', 'Driving License');
@@ -208,10 +210,17 @@ async function importAndSave(page, files, { collectionName, title, newCollection
     const old = Date.now() / 1000 - 30; fs.utimesSync(path.join(extDir, 'license front.jpg'), old, old);
     await page.click('.nav-item[data-nav="storage"]');
     await page.click('#rescanBtn');
-    await waitUntil(page, async () => { const d = await window.smartscan.call('documents:list', { search: 'Driving License' }); return d.length === 1 && d[0].hasPdf && d[0].pageCount === 1; });
-    assert.ok(fs.existsSync(path.join(extDir, 'Driving_License.pdf')) || fs.readdirSync(extDir).some((f) => f.endsWith('.pdf')), 'PDF generated for externally added folder');
+    await waitUntil(page, async () => { const d = await window.smartscan.call('documents:list', { search: 'Driving License' }); return d.length === 1 && d[0].pageCount === 1; });
+    // a photo dropped straight into the person's folder becomes its own document; the person PDF includes everything
+    fs.copyFileSync(path.join(FIX, 'receipt.jpg'), path.join(userRoot, 'Documents', 'Ahmed_Khan', 'bill.jpg'));
+    fs.utimesSync(path.join(userRoot, 'Documents', 'Ahmed_Khan', 'bill.jpg'), old, old);
+    await page.click('#rescanBtn');
+    await waitUntil(page, async () => (await window.smartscan.call('documents:list', { search: 'bill' })).length === 1);
+    await waitUntil(page, async () => (await window.smartscan.call('collections:list', { search: 'Ahmed' }))[0].pageCount === 4);
+    for (let i = 0; i < 20; i++) { try { if ((await PDFDocument.load(fs.readFileSync(path.join(userRoot, 'Documents', 'Ahmed_Khan', 'Ahmed_Khan.pdf')))).getPageCount() === 4) break; } catch { /* being written */ } await page.waitForTimeout(300); }
+    assert.equal((await PDFDocument.load(fs.readFileSync(path.join(userRoot, 'Documents', 'Ahmed_Khan', 'Ahmed_Khan.pdf')))).getPageCount(), 4, 'person PDF has every page');
     await shot(page, 'storage');
-    log('externally added folder/image imported by rescan (+PDF generated)');
+    log('files added in Explorer imported by rescan; person PDF rebuilt with all 4 pages');
 
     // ---- documents grid, search
     await page.fill('#globalSearch', 'passport');
@@ -219,20 +228,20 @@ async function importAndSave(page, files, { collectionName, title, newCollection
     await page.waitForFunction(() => document.querySelectorAll('.grid .doc-card').length === 1);
     await page.fill('#globalSearch', '');
     await page.click('.nav-item[data-nav="documents"]');
-    await page.waitForFunction(() => document.querySelectorAll('.grid .doc-card').length === 3);
+    await page.waitForFunction(() => document.querySelectorAll('.grid .doc-card').length === 4);
     await shot(page, 'documents');
     log('search and document grid');
 
     // ---- delete & restore via trash
     const listed = await page.evaluate(() => window.smartscan.call('documents:list', { search: 'Passport' }));
     await page.evaluate((id) => window.smartscan.call('documents:delete', [id]), listed[0].id);
-    assert.ok(!fs.existsSync(path.join(userRoot, 'Documents', 'Ahmed_Khan', 'Passport')));
+    assert.ok(!fs.existsSync(path.join(userRoot, 'Documents', 'Ahmed_Khan', 'Passport_Page_01.jpg')));
     await page.click('.nav-item[data-nav="trash"]');
     await page.waitForSelector('button:has-text("Restore")');
     await shot(page, 'trash');
     await page.click('button:has-text("Restore")');
     await page.waitForTimeout(600);
-    assert.ok(fs.existsSync(path.join(userRoot, 'Documents', 'Ahmed_Khan', 'Passport', 'Passport.pdf')));
+    assert.ok(fs.existsSync(path.join(userRoot, 'Documents', 'Ahmed_Khan', 'Passport_Page_01.jpg')));
     log('trash + restore moves files back');
 
     // ---- backup
@@ -242,6 +251,16 @@ async function importAndSave(page, files, { collectionName, title, newCollection
     const backups = fs.readdirSync(OUT).filter((f) => f.endsWith('.ssbackup'));
     assert.strictEqual(backups.length, 1, 'backup file written');
     log(`backup created (${backups[0]})`);
+
+    // ---- CNIC printing fed from a person's scans
+    const ali = (await page.evaluate(() => window.smartscan.call('collections:list', { search: 'Muhammad' })))[0];
+    await page.evaluate((id) => { location.hash = `#/cnic?collection=${id}`; }, ali.id);
+    const sheet = page.frameLocator('iframe[title="CNIC print"]');
+    await sheet.locator('.slot.filled').first().waitFor({ timeout: 30000 });
+    assert.equal(await sheet.locator('.slot.filled').count(), 2, 'both scans placed on the A4 sheet');
+    await page.waitForTimeout(600);
+    await shot(page, 'cnic-print');
+    log('CNIC print sheet filled with the person\'s scans');
 
     // ---- collections + dashboard screenshots
     await page.click('.nav-item[data-nav="collections"]');
