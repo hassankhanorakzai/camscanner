@@ -18,6 +18,8 @@ copy('src/renderer/js/scan/editor.js', 'app/js/scan/editor.js');
 copy('src/renderer/worker/cv-worker.js', 'app/worker/cv-worker.js');
 copy('src/renderer/css/app.css', 'app/css/base.css');
 copy('src/renderer/tools/cnic-print.html', 'app/cnic.html');
+copy('src/renderer/js/forms/event-form.js', 'app/js/forms/event-form.js');
+fs.cpSync(path.join(ROOT, 'src/renderer/forms'), path.join(DEST, 'app/forms'), { recursive: true });
 copy('src/renderer/tools/cnic-print.js', 'app/cnic-print.js');
 copy(path.relative(ROOT, path.join(path.dirname(require.resolve('@techstark/opencv-js/package.json')), 'dist', 'opencv.js')), 'app/vendor/opencv.js');
 

@@ -221,6 +221,39 @@ async function startMaria() {
     assert.deepEqual((await cdp.send('Page.getInstallabilityErrors')).installabilityErrors, [], 'Chrome sees the app as installable');
     log('install banner shown; Install opens Android prompt; Chrome reports no installability errors');
 
+    // ---- event forms on the phone: birth form → print on the phone + saved on the PC under the person
+    await phone.click('.mnav a:has-text("Forms")');
+    await phone.click('#pnew-birth');
+    await phone.waitForSelector('.eform');
+    await phone.fill('[data-path="address.villageEn"]', 'Mohallah Jangal Khel');
+    await phone.fill('[data-path="address.villageUr"]', 'محلہ جنگل خیل');
+    await phone.fill('[data-path="address.districtEn"]', 'Kohat');
+    await phone.fill('[data-path="address.districtUr"]', 'کوہاٹ');
+    await phone.click('button:has-text("Save this address")');
+    await phone.fill('[data-path="applicant.nameEn"]', 'Gul Khan');
+    await phone.fill('[data-path="applicant.nameUr"]', 'گل خان');
+    await phone.fill('[data-path="applicant.cnic"]', '1610155555551');
+    await phone.fill('[data-path="child.nameEn"]', 'Bilal Khan');
+    await phone.fill('[data-path="child.nameUr"]', 'بلال خان');
+    await phone.check('input[name="child.gender"][value="m"]');
+    await phone.fill('[data-path="child.dob"]', '2026-01-20');
+    await shot(phone, 'phone-birth-form');
+    await phone.click('#formSubmit');
+    await phone.waitForSelector('.modal-head:has-text("Print which forms")');
+    await phone.click('.modal-foot button:has-text("Print & save")');
+    await phone.waitForURL(/forms\/print\.html/, { timeout: 60000 });
+    await phone.waitForFunction(() => document.querySelectorAll('#pages .page').length === 3, null, { timeout: 30000 });
+    await phone.waitForTimeout(800);
+    await shot(phone, 'phone-birth-print');
+    log('phone: birth form → print preview with the 3 filled papers');
+    const gulDir = path.join(BASE, 'SmartScan', 'Users', 'User_001_ali', 'Documents', 'Gul_Khan');
+    await until(() => fs.existsSync(gulDir) && fs.readdirSync(gulDir).filter((f) => f.endsWith('.jpg')).length === 3, 120000, 'birth form pages saved on the PC');
+    log(`phone birth form saved on the PC: Documents/Gul_Khan/{${fs.readdirSync(gulDir).sort().join(', ')}}`);
+    await until(async () => (await pc.evaluate(() => window.smartscan.call('forms:addresses'))).some((a) => a.villageEn === 'Mohallah Jangal Khel'), 60000, 'address from phone on PC');
+    log('address saved on the phone is in the PC address book');
+    await phone.click('#back');
+    await phone.waitForSelector('.mnav');
+
     // ---- PC shows the phone + activity
     await pc.click('.nav-item[data-nav="dashboard"]');
     await pc.click('.nav-item[data-nav="portal"]');

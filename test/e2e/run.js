@@ -262,6 +262,59 @@ async function importAndSave(page, files, { collectionName, title, newCollection
     await shot(page, 'cnic-print');
     log('CNIC print sheet filled with the person\'s scans');
 
+    // ---- event forms: birth registration with saved address, auto-filled Bayan Halfi + family composition
+    await page.click('.nav-item[data-nav="forms"]');
+    await page.click('button:has-text("Saved addresses")');
+    await page.click('#newAddress');
+    await page.fill('.modal input[placeholder^="e.g. Jangal"]', 'Jangal Khel, Kohat');
+    await page.fill('.modal [data-path="villageEn"]', 'Mohallah Jangal Khel');
+    await page.fill('.modal [data-path="villageUr"]', 'محلہ جنگل خیل');
+    await page.fill('.modal [data-path="tehsilUr"]', 'کوہاٹ');
+    await page.fill('.modal [data-path="districtEn"]', 'Kohat');
+    await page.fill('.modal [data-path="districtUr"]', 'کوہاٹ');
+    await page.click('.modal-foot button:has-text("Save")');
+    await page.waitForSelector('.list-item:has-text("Jangal Khel, Kohat")');
+    await page.click('.page-head .btn.ghost');
+    await page.click('#new-birth');
+    await page.waitForSelector('.eform');
+    await page.selectOption('#addrPick', { label: 'Jangal Khel, Kohat' });
+    assert.equal(await page.inputValue('[data-path="address.villageUr"]'), 'محلہ جنگل خیل', 'saved address fills the form');
+    assert.equal(await page.inputValue('[data-path="child.districtEn"]'), 'Kohat');
+    await page.fill('[data-path="applicant.nameEn"]', 'Muhammad Ali Khan');
+    await page.fill('[data-path="applicant.nameUr"]', 'محمد علی خان');
+    await page.fill('[data-path="applicant.cnic"]', '1610112345671');
+    assert.equal(await page.inputValue('[data-path="applicant.cnic"]'), '16101-1234567-1', 'CNIC formatted');
+    await page.fill('[data-path="applicant.fatherEn"]', 'Sher Khan');
+    // phonetic Urdu keyboard: typing "xyr" gives شیر? (x→ش, i→ی, r→ر)
+    await page.click('.urdu-toggle');
+    await page.click('[data-path="applicant.fatherUr"]');
+    await page.keyboard.type('xir Kan');
+    assert.equal(await page.inputValue('[data-path="applicant.fatherUr"]'), 'شیر خان', 'phonetic Urdu typing');
+    await page.click('.urdu-toggle');
+    await page.fill('[data-path="child.nameEn"]', 'Ahmad Ali');
+    await page.fill('[data-path="child.nameUr"]', 'احمد علی');
+    await page.check('input[name="child.gender"][value="m"]');
+    await page.fill('[data-path="child.dob"]', '2026-03-14');
+    await page.fill('[data-path="mother.nameEn"]', 'Fatima Bibi');
+    await page.fill('[data-path="mother.nameUr"]', 'فاطمہ بی بی');
+    await shot(page, 'birth-form');
+    await page.click('#formSubmit');
+    await page.waitForSelector('.modal-head:has-text("Print which forms")');
+    assert.equal(await page.inputValue('.ftable [data-path="nameUr"] >> nth=0'), 'احمد علی', 'Bayan children table auto-filled');
+    await shot(page, 'birth-print-dialog');
+    await page.click('.modal-foot button:has-text("Save only")');
+    await page.waitForSelector('.list-item:has-text("Birth – Ahmad Ali")', { timeout: 60000 });
+    const birthDir = path.join(userRoot, 'Documents', 'Muhammad_Ali_Khan');
+    for (let i = 0; i < 40 && !(fs.existsSync(birthDir) && fs.readdirSync(birthDir).filter((f) => f.endsWith('.jpg')).length === 3); i++) await page.waitForTimeout(250);
+    const birthFiles = fs.readdirSync(birthDir).sort();
+    assert.equal(birthFiles.filter((f) => f.endsWith('.jpg')).length, 3, `3 filled forms saved as pages: ${birthFiles.join(', ')}`);
+    const formPage = imageInfo(fs.readFileSync(path.join(birthDir, birthFiles.find((f) => f.endsWith('_Page_01.jpg')))));
+    assert.ok(formPage.width === 1240 && formPage.height === 1754, `A4 page images at 150 dpi (${formPage.width}x${formPage.height})`);
+    fs.copyFileSync(path.join(birthDir, birthFiles.find((f) => f.endsWith('_Page_01.jpg'))), path.join(SHOTS, 'birth-reg-filled.jpg'));
+    fs.copyFileSync(path.join(birthDir, birthFiles.find((f) => f.endsWith('_Page_02.jpg'))), path.join(SHOTS, 'bayan-filled.jpg'));
+    fs.copyFileSync(path.join(birthDir, birthFiles.find((f) => f.endsWith('_Page_03.jpg'))), path.join(SHOTS, 'family-filled.jpg'));
+    log(`birth form saved under the person with 3 filled papers (${birthFiles.join(', ')})`);
+
     // ---- collections + dashboard screenshots
     await page.click('.nav-item[data-nav="collections"]');
     await page.waitForSelector('.col-card');

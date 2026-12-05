@@ -2,7 +2,7 @@
 /* Minimal, allow-listed bridge between the UI and the main process. */
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const PREFIXES = ['auth:', 'dialog:', 'storage:', 'sync:', 'settings:', 'collections:', 'documents:', 'pages:', 'trash:', 'stats:', 'duplicates:', 'files:', 'pdf:', 'print:', 'backup:', 'scanner:', 'phone:', 'app:', 'portal:'];
+const PREFIXES = ['auth:', 'dialog:', 'storage:', 'sync:', 'settings:', 'collections:', 'documents:', 'pages:', 'trash:', 'stats:', 'duplicates:', 'files:', 'pdf:', 'print:', 'backup:', 'scanner:', 'phone:', 'app:', 'portal:', 'forms:'];
 const EVENTS = ['sync:state', 'library:changed', 'progress', 'phone:image', 'update:status', 'portal:state'];
 
 contextBridge.exposeInMainWorld('smartscan', {

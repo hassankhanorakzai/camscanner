@@ -1,0 +1,23 @@
+body { margin: 0; background: #e5e7eb; font-family: system-ui, 'Segoe UI', Roboto, sans-serif; }
+.bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: #14532d; color: #fff; }
+.bar .grow { flex: 1; }
+.btn { border: 0; border-radius: 9px; padding: 9px 16px; font: 600 15px system-ui, sans-serif; background: #fff; color: #14532d; cursor: pointer; text-decoration: none; }
+.btn.primary { background: #2563eb; color: #fff; }
+.msg { padding: 10px 16px; color: #334155; font-size: 14px; }
+#pages { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 14px 0 40px; }
+#pages .page { box-shadow: 0 4px 18px rgba(0,0,0,.18); }
+@media screen and (max-width: 840px) {
+  /* phones: shrink the A4 preview to the screen width; printing still uses real size */
+  #pages { zoom: var(--fit, 0.45); }
+}
+@media print {
+  body { background: #fff; }
+  .bar, .msg { display: none !important; }
+  #pages { display: block; padding: 0; zoom: 1 !important; }
+  #pages .page { box-shadow: none; }
+}
+/* render mode (PC saves each page as an image): one page filling a 1240 × 1754 window */
+body.render { background: #fff; overflow: hidden; }
+body.render .bar, body.render .msg { display: none; }
+body.render #pages { display: block; padding: 0; zoom: 1.5625; }
+body.render #pages .page { box-shadow: none; }

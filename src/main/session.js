@@ -14,7 +14,8 @@ const { PortalLink } = require('./portal');
 const S = require('./storage');
 
 class Session {
-  constructor({ dataDir, config, imaging, defaultBase, notify }) {
+  constructor({ dataDir, config, imaging, defaultBase, notify, renderForms = null }) {
+    this.renderForms = renderForms;
     this.accounts = new Accounts(dataDir);
     this.config = config;
     this.imaging = imaging;
@@ -78,7 +79,7 @@ class Session {
       lib.listeners.add((evt) => this.notify('library:changed', { evt }));
       this.sync = new SyncEngine(lib, (state) => this.notify('sync:state', state));
       this.sync.start();
-      this.portal = new PortalLink(lib, { seal: (x) => this.seal(x), unseal: (x) => this.unseal(x), imaging: this.imaging, onState: (st) => this.notify('portal:state', st) });
+      this.portal = new PortalLink(lib, { seal: (x) => this.seal(x), unseal: (x) => this.unseal(x), imaging: this.imaging, renderForms: this.renderForms, onState: (st) => this.notify('portal:state', st) });
       this.portal.start();
       try { if (lib.getSettings().autoBackup) lib.autoBackup(); } catch (e) { lib.log('error', `Automatic backup failed: ${e.message}`); }
       // libraries from older versions: move each document's files into its person's folder (files are moved, never deleted)

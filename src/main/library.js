@@ -91,6 +91,28 @@ const MIGRATIONS = [
    ALTER TABLE collections ADD COLUMN pdf_file TEXT;
    ALTER TABLE collections ADD COLUMN pdf_size INTEGER;
    ALTER TABLE collections ADD COLUMN pdf_status TEXT NOT NULL DEFAULT 'none';`,
+  // v3: event forms (birth / marriage / death) and saved addresses
+  `CREATE TABLE events(
+     id INTEGER PRIMARY KEY,
+     kind TEXT NOT NULL,
+     collection_id INTEGER REFERENCES collections(id) ON DELETE SET NULL,
+     document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+     title TEXT NOT NULL,
+     data TEXT NOT NULL,
+     papers TEXT NOT NULL DEFAULT '[]',
+     source TEXT NOT NULL DEFAULT 'pc',
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL,
+     deleted_at INTEGER
+   );
+   CREATE INDEX idx_events_kind ON events(kind, created_at);
+   CREATE TABLE addresses(
+     id INTEGER PRIMARY KEY,
+     label TEXT NOT NULL,
+     data TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL
+   );`,
 ];
 
 const DEFAULT_SETTINGS = {
@@ -109,6 +131,7 @@ const DEFAULT_SETTINGS = {
   folderLayout: 'person', // 'person' = Documents\<Person>\ holds every scan; 'document' = a sub-folder per document
   pdfPerPerson: true, // one PDF with all scans of a person: Documents\<Person>\<Person>.pdf
   pdfPerDocument: false, // also a separate PDF for each document
+  formsOffice: {}, // fixed office details printed on forms (secretary name, village council, district)
 };
 
 const DOC_TYPES = ['CNIC Front', 'CNIC Back', 'CNIC', 'ID Card', 'Passport', 'Driving License', 'Educational Certificate', 'Experience Certificate', 'Certificate', 'Receipt', 'Invoice', 'Bank Statement', 'Letter', 'Contract', 'Medical', 'Photo', 'Other'];
@@ -226,7 +249,7 @@ class Library {
     this.db.tx(() => {
       for (const [k, v] of Object.entries(patch || {})) {
         if (!allowed.includes(k)) continue;
-        if (typeof v !== typeof DEFAULT_SETTINGS[k]) throw new AppError(`Invalid value for ${k}`);
+        if (typeof v !== typeof DEFAULT_SETTINGS[k] || (k === 'formsOffice' && (Array.isArray(v) || v === null))) throw new AppError(`Invalid value for ${k}`);
         if (k === 'folderLayout' && !['person', 'document'].includes(v)) throw new AppError('Invalid folder layout');
         this.db.run('INSERT INTO settings(key,value) VALUES($k,$v) ON CONFLICT(key) DO UPDATE SET value=excluded.value', { k, v: JSON.stringify(v) });
       }
@@ -1143,6 +1166,107 @@ class Library {
       this.log('export', `Exported ${files} file(s) to ${destDir}`);
       return { files, destDir };
     });
+  }
+
+  // ---------- event forms (birth / marriage / death) ----------
+  static ADDRESS_KEYS = ['villageEn', 'villageUr', 'vcEn', 'vcUr', 'ucEn', 'ucUr', 'tehsilEn', 'tehsilUr', 'districtEn', 'districtUr'];
+
+  listAddresses() {
+    return this.db.all('SELECT * FROM addresses ORDER BY label COLLATE NOCASE').map((a) => ({ id: a.id, label: a.label, ...JSON.parse(a.data) }));
+  }
+  saveAddress(a = {}) {
+    const data = {};
+    for (const k of Library.ADDRESS_KEYS) data[k] = String(a[k] || '').trim().slice(0, 120);
+    const label = String(a.label || [data.villageEn || data.villageUr, data.ucEn || data.ucUr, data.districtEn || data.districtUr].filter(Boolean).join(', ')).trim().slice(0, 160);
+    if (!label) throw new AppError('Enter at least a village/mohalla or district.');
+    const t = now();
+    const existing = a.id ? this.db.get('SELECT id FROM addresses WHERE id=$id', { id: Number(a.id) }) : this.db.get('SELECT id FROM addresses WHERE label=$l COLLATE NOCASE', { l: label });
+    if (existing) this.db.run('UPDATE addresses SET label=$l, data=$d, updated_at=$t WHERE id=$id', { l: label, d: JSON.stringify(data), t, id: existing.id });
+    else this.db.run('INSERT INTO addresses(label,data,created_at,updated_at) VALUES($l,$d,$t,$t)', { l: label, d: JSON.stringify(data), t });
+    this.emit('changed');
+    return this.listAddresses().find((x) => x.label.toLowerCase() === label.toLowerCase());
+  }
+  deleteAddress(id) { this.db.run('DELETE FROM addresses WHERE id=$id', { id: Number(id) }); this.emit('changed'); return true; }
+
+  eventOut(e) {
+    let record = {}; let papers = [];
+    try { record = JSON.parse(e.data); } catch { /* ignore */ }
+    try { papers = JSON.parse(e.papers); } catch { /* ignore */ }
+    return { id: e.id, kind: e.kind, title: e.title, collectionId: e.collection_id, collectionName: e.collection_name || null, documentId: e.document_id, record, papers, source: e.source, createdAt: e.created_at, updatedAt: e.updated_at };
+  }
+  listEvents({ kind = '', search = '', limit = 500 } = {}) {
+    const q = `%${String(search).trim()}%`;
+    return this.db.all(`SELECT e.*, c.name collection_name FROM events e LEFT JOIN collections c ON c.id=e.collection_id
+      WHERE e.deleted_at IS NULL AND ($k='' OR e.kind=$k) AND ($q='%%' OR e.title LIKE $q OR e.data LIKE $q)
+      ORDER BY e.created_at DESC LIMIT $l`, { k: kind, q, l: Math.min(5000, Number(limit) || 500) }).map((e) => this.eventOut(e));
+  }
+  getEvent(id) {
+    const e = this.db.get('SELECT e.*, c.name collection_name FROM events e LEFT JOIN collections c ON c.id=e.collection_id WHERE e.id=$id AND e.deleted_at IS NULL', { id: Number(id) });
+    if (!e) throw new AppError('Record not found.');
+    return this.eventOut(e);
+  }
+  static eventTitle(kind, r) {
+    const label = { birth: 'Birth', marriage: 'Marriage', death: 'Death' }[kind] || 'Form';
+    const who = kind === 'birth' ? (r.child?.nameEn || r.child?.nameUr) : (r.person?.nameEn || r.person?.nameUr || r.applicant?.nameEn);
+    return `${label} – ${who || 'record'}`.slice(0, 150);
+  }
+
+  /**
+   * Save a form record under a person (existing collection, or a new one named after the applicant).
+   * pages: optional rendered JPG pages of the printed forms, stored as a document in that person's folder.
+   */
+  saveEvent({ id = null, kind, record, papers = [], collectionId = null, personName = '', pages = null, source = 'pc' }) {
+    return this.mutate(async () => {
+      if (!['birth', 'marriage', 'death'].includes(kind)) throw new AppError('Unknown form type.');
+      if (!record || typeof record !== 'object') throw new AppError('Nothing to save.');
+      const json = JSON.stringify(record);
+      if (json.length > 200000) throw new AppError('Form data is too large.');
+      let colId = Number(collectionId) || null;
+      if (colId && !this.listCollections({}).some((c) => c.id === colId)) colId = null;
+      if (!colId) {
+        const name = String(personName || record.applicant?.nameEn || record.applicant?.nameUr || '').trim();
+        if (!name) throw new AppError('Choose the person to save this under.');
+        const existing = this.listCollections({}).find((c) => c.name.toLowerCase() === name.toLowerCase());
+        colId = existing ? existing.id : this._createCollection({ name, kind: 'person' }).id;
+      }
+      const title = Library.eventTitle(kind, record);
+      const t = now();
+      let ev = id ? this.db.get('SELECT * FROM events WHERE id=$id AND deleted_at IS NULL', { id: Number(id) }) : null;
+      if (ev) this.db.run('UPDATE events SET collection_id=$c, title=$ti, data=$d, papers=$p, updated_at=$t WHERE id=$id', { c: colId, ti: title, d: json, p: JSON.stringify(papers), t, id: ev.id });
+      else ev = { id: this.db.run('INSERT INTO events(kind,collection_id,title,data,papers,source,created_at,updated_at) VALUES($k,$c,$ti,$d,$p,$s,$t,$t)', { k: kind, c: colId, ti: title, d: json, p: JSON.stringify(papers), s: source, t }).id };
+      if (pages && pages.length) await this._setEventPages(ev.id, colId, title, kind, pages);
+      this.log('forms', `${title} saved`);
+      return this.getEvent(ev.id);
+    });
+  }
+
+  /** The printed forms become a normal document (JPG pages) in the person's folder. */
+  async _setEventPages(eventId, colId, title, kind, pages) {
+    const ev = this.db.get('SELECT * FROM events WHERE id=$id', { id: eventId });
+    let doc = ev.document_id ? this.getDocRow(ev.document_id) : null;
+    const docType = { birth: 'Birth Registration', marriage: 'Marriage Registration', death: 'Death Registration' }[kind] || 'Form';
+    if (doc && (doc.deleted_at || doc.collection_id !== colId)) doc = null;
+    if (doc) {
+      const old = this.db.all('SELECT * FROM pages WHERE document_id=$d', { d: doc.id });
+      for (const p of old) {
+        const f = this.pagePath(p, doc);
+        if (fs.existsSync(f)) await this._trashFile(f, doc.folder);
+        this.db.run('DELETE FROM pages WHERE id=$id', { id: p.id });
+        fs.rmSync(this.thumbPath(p.id), { force: true });
+      }
+      if (doc.title !== title) await this._renameDocument(doc, title);
+      doc = this.getDocRow(doc.id);
+      this.db.run('UPDATE documents SET doc_type=$t WHERE id=$id', { t: docType, id: doc.id });
+    } else {
+      doc = this._insertDocument(this.mustCol(colId), { title, docType, source: 'form' });
+    }
+    await this._writePages(doc, pages.map((jpg) => ({ jpg: Buffer.from(jpg) })));
+    await this._afterPagesChanged(doc.id);
+    this.db.run('UPDATE events SET document_id=$d WHERE id=$id', { d: doc.id, id: eventId });
+  }
+
+  deleteEvent(id) {
+    return this.mutate(async () => { this.db.run('UPDATE events SET deleted_at=$t WHERE id=$id', { t: now(), id: Number(id) }); return true; });
   }
 
   // ---------- stats, duplicates ----------

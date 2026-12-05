@@ -12,6 +12,7 @@ const imaging = require('./images');
 const { Config } = require('./config');
 const { Session } = require('./session');
 const ipc = require('./ipc');
+const forms = require('./forms');
 
 const RENDERER = path.join(__dirname, '..', 'renderer');
 const OPENCV = path.join(path.dirname(require.resolve('@techstark/opencv-js/package.json')), 'dist', 'opencv.js');
@@ -132,7 +133,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   const dataDir = app.getPath('userData');
   const config = new Config(dataDir, safeStorage);
-  session = new Session({ dataDir, config, imaging, defaultBase: process.env.SMARTSCAN_DEFAULT_BASE || app.getPath('documents'), notify });
+  session = new Session({ dataDir, config, imaging, defaultBase: process.env.SMARTSCAN_DEFAULT_BASE || app.getPath('documents'), notify, renderForms: forms.renderFormImages });
 
   protocol.handle('app', handleProtocol);
   const ses = eSession.defaultSession;

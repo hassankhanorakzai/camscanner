@@ -16,6 +16,7 @@ const backup = require('./backup');
 const scanner = require('./scanner');
 const { PhoneBridge } = require('./phone');
 const { DOC_TYPES } = require('./library');
+const forms = require('./forms');
 
 function register({ session, getWindow, imaging, updater }) {
   const handle = (channel, fn, { auth = true, lib = true } = {}) => {
@@ -330,6 +331,20 @@ function register({ session, getWindow, imaging, updater }) {
   const phone = new PhoneBridge(({ bytes }) => win()?.webContents.send('phone:image', bytes));
   handle('phone:start', () => phone.start(), { lib: false });
   handle('phone:stop', () => phone.stop(), { lib: false });
+
+  // ---------- event forms (birth / marriage / death) ----------
+  handle('forms:addresses', (l) => l.listAddresses());
+  handle('forms:saveAddress', (l, a) => l.saveAddress(a));
+  handle('forms:deleteAddress', (l, id) => l.deleteAddress(id));
+  handle('forms:events', (l, q) => l.listEvents(q || {}));
+  handle('forms:event', (l, id) => l.getEvent(id));
+  handle('forms:deleteEvent', (l, id) => l.deleteEvent(id));
+  handle('forms:save', async (l, data) => {
+    const papers = Array.isArray(data.papers) ? data.papers.filter((p) => typeof p === 'string') : [];
+    const pages = papers.length ? await forms.renderFormImages(data.record, papers) : null;
+    return l.saveEvent({ ...data, papers, pages });
+  });
+  handle('forms:print', (_l, job) => forms.printForms(job, win()), { lib: false });
 
   // ---------- phone & web portal ----------
   const portal = () => { if (!session.portal) throw new S.AppError('Your library is not available.'); return session.portal; };

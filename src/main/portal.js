@@ -31,6 +31,7 @@ class PortalLink {
     this.imaging = opts.imaging;
     this.onState = opts.onState || (() => {});
     this.fetch = opts.fetch || globalThis.fetch;
+    this.renderForms = opts.renderForms || null;
     this.timer = null;
     this.running = false;
     this.dirty = true;
@@ -215,7 +216,8 @@ class PortalLink {
     const byDoc = new Map();
     for (const p of pages) { if (!byDoc.has(p.document_id)) byDoc.set(p.document_id, []); byDoc.get(p.document_id).push({ id: p.id, w: p.width, h: p.height, v: p.updated_at, size: p.file_size }); }
     const documents = docs.map((d) => ({ id: d.id, collectionId: d.collectionId, title: d.title, docType: d.docType, tags: d.tags, notes: d.notes, favorite: d.favorite, createdAt: d.createdAt, updatedAt: d.updatedAt, pdfSize: d.hasPdf ? d.pdfSize : null, pages: byDoc.get(d.id) || [] }));
-    return { format: 1, library: this.meta(META.label) || 'Office PC', owner: lib.username, docTypes: lib.docTypes(), collections, documents };
+    const events = lib.listEvents({ limit: 300 }).map((e) => ({ id: e.id, kind: e.kind, title: e.title, collectionId: e.collectionId, papers: e.papers, record: e.record, createdAt: e.createdAt, updatedAt: e.updatedAt }));
+    return { format: 1, library: this.meta(META.label) || 'Office PC', owner: lib.username, docTypes: lib.docTypes(), collections, documents, addresses: lib.listAddresses(), office: lib.getSettings().formsOffice || {}, events };
   }
 
   async publish() {
@@ -309,6 +311,22 @@ class PortalLink {
       await lib.deleteDocuments([d.id]);
       this.log(`${device} moved “${d.title}” to Trash`);
       return { ok: true, op: 'delete', documentId: d.id, title: d.title };
+    }
+    if (meta.op === 'event') {
+      const papers = Array.isArray(meta.papers) ? meta.papers.filter((p) => typeof p === 'string') : [];
+      const pages = papers.length && this.renderForms ? await this.renderForms(meta.record, papers) : null;
+      const ev = await lib.saveEvent({ id: meta.eventId || null, kind: meta.kind, record: meta.record, papers, collectionId: meta.collectionId, personName: meta.personName, pages, source: 'phone' });
+      this.log(`${device} saved ${ev.title}`);
+      return { ok: true, op: 'event', eventId: ev.id, title: ev.title, collection: ev.collectionName, documentId: ev.documentId };
+    }
+    if (meta.op === 'office') {
+      const o = meta.office || {};
+      lib.setSettings({ formsOffice: { secretaryName: String(o.secretaryName || '').slice(0, 120), vcName: String(o.vcName || '').slice(0, 120), district: String(o.district || '').slice(0, 120) } });
+      return { ok: true, op: 'office' };
+    }
+    if (meta.op === 'address') {
+      const a = lib.saveAddress(meta.address || {});
+      return { ok: true, op: 'address', addressId: a.id, label: a.label };
     }
     if (meta.op === 'collection') {
       const name = String(meta.name || '').trim();

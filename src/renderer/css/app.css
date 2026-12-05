@@ -261,3 +261,35 @@ main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
 :fullscreen .viewer-canvas { background: #000; }
 ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: rgba(100,116,139,.35); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
 @media (max-width: 1150px) { .quick { grid-template-columns: 1fr; } .settings-grid { grid-template-columns: 1fr; } .viewer { grid-template-columns: 1fr 290px; } .editor { grid-template-columns: 1fr 1fr 250px; } }
+
+/* ---------- event forms (birth / marriage / death) ---------- */
+@font-face { font-family: 'SSUrdu'; src: url('../forms/fonts/nastaliq-400.woff2') format('woff2'); font-display: swap; }
+.eform { display: flex; flex-direction: column; gap: 14px; max-width: 1050px; }
+.eform .fsec h3 { margin: 0 0 10px; font-size: 15px; }
+.eform details.fsec summary { cursor: pointer; }
+.eform .frow { display: grid; grid-template-columns: 210px 1fr 1fr; gap: 10px; align-items: center; margin-bottom: 8px; }
+.eform .frow.one { grid-template-columns: 210px 1fr; }
+.eform .flabel { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 13px; }
+.eform .ulabel, .ulabel { font-family: 'SSUrdu', 'Jameel Noori Nastaleeq', serif; font-weight: 400; color: var(--muted); font-size: 14px; direction: rtl; }
+.eform .input.urdu { font-family: 'SSUrdu', 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', serif; font-size: 16px; line-height: 1.2; height: 42px; text-align: right; }
+.eform .radios { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.eform .ftools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.eform .factions { display: flex; justify-content: flex-end; gap: 10px; position: sticky; bottom: 0; padding: 12px 0; background: linear-gradient(transparent, var(--bg) 30%); }
+.urdu-toggle { font-family: 'SSUrdu', serif; }
+.urdu-toggle.on { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); }
+.paper-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.paper-checks .paper { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; align-items: flex-start; }
+.paper-checks .paper span { display: flex; flex-direction: column; }
+.ftable table { width: 100%; border-collapse: collapse; margin: 6px 0; }
+.ftable th { text-align: left; font-size: 12px; color: var(--muted); padding: 4px; }
+.ftable td { padding: 3px; }
+.ftable .input { height: 36px; }
+.event-kinds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 18px; }
+.event-kind { padding: 18px; cursor: pointer; display: flex; gap: 14px; align-items: center; }
+.event-kind .ic { width: 46px; height: 46px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--primary-soft); color: var(--primary); font-size: 22px; }
+.event-kind.disabled { opacity: .55; cursor: default; }
+@media (max-width: 760px) {
+  .eform .frow, .eform .frow.one { grid-template-columns: 1fr; gap: 6px; }
+  .event-kinds { grid-template-columns: 1fr; }
+  .ftable th:nth-child(2), .ftable td:nth-child(2) { min-width: 90px; }
+}

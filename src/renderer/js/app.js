@@ -15,6 +15,7 @@ const routes = {
   settings: () => import('./views/settings.js'),
   portal: () => import('./views/portal.js'),
   cnic: () => import('./views/cnic.js'),
+  forms: () => import('./views/forms.js'),
 };
 
 const NAV = [
@@ -24,6 +25,7 @@ const NAV = [
   ['collections', 'People / Collections', 'users'],
   ['recent', 'Recent Scans', 'clock'],
   ['favorites', 'Favorites', 'star'],
+  ['forms', 'Event Forms', 'file'],
   ['cnic', 'CNIC Print', 'printer'],
   ['trash', 'Trash', 'trash'],
   '-',

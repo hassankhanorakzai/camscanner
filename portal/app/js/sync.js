@@ -129,10 +129,22 @@ export async function queue(item) {
 }
 export const outboxAll = async () => (await store.all('outbox')).sort((a, b) => b.created - a.created);
 
-let flushing = false;
-export async function flushOutbox() {
-  if (flushing || !auth.get()) return;
-  flushing = true;
+let flushing = null;
+/** Upload everything waiting in the outbox; resolves when done (callers may await it). */
+export function flushOutbox() {
+  if (!auth.get()) return Promise.resolve();
+  if (!flushing) flushing = doFlush().finally(() => { flushing = null; });
+  return flushing;
+}
+async function doFlush() {
+  for (let round = 0; round < 5; round++) {
+    const waiting = (await store.all('outbox')).some((x) => x.status === 'queued');
+    if (!waiting) return;
+    await flushOnce();
+    if (!(await store.all('outbox')).some((x) => x.status === 'queued' && !x.lastError)) return;
+  }
+}
+async function flushOnce() {
   try {
     for (const it of (await store.all('outbox')).filter((x) => x.status === 'queued' || x.status === 'uploading').sort((a, b) => a.created - b.created)) {
       it.status = 'uploading'; it.progress = 0; await store.put('outbox', null, it); emit('outbox');
@@ -150,7 +162,7 @@ export async function flushOutbox() {
   } catch (e) {
     for (const it of await store.all('outbox')) if (it.status === 'uploading') { it.status = 'queued'; it.lastError = e.message; await store.put('outbox', null, it); }
     emit('outbox');
-  } finally { flushing = false; }
+  } finally { /* done */ }
 }
 
 export async function checkOutbox() {

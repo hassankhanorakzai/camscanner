@@ -4,6 +4,7 @@ import { api, auth, store } from './net.js';
 import * as S from './sync.js';
 import { openEditor, defaultParams } from './scan/editor.js';
 import { detect, processPage, processPreview, warmup } from './scan/cv.js';
+import { birthForm, addressDialog, EVENT_KINDS, urduToggle } from './forms/event-form.js';
 
 // ---------------------------------------------------------------- "Install app" prompt (Android: real install; iPhone: instructions)
 let installEvent = null;
@@ -112,7 +113,7 @@ function renderBar() {
 function renderNav() {
   const cur = location.hash.split('/')[1] || 'home';
   nav.innerHTML = '';
-  for (const [id, label, ic] of [['home', 'Library', 'users'], ['scan', 'Scan', 'camera'], ['outbox', 'Sent', 'upload'], ['settings', 'More', 'settings']]) {
+  for (const [id, label, ic] of [['home', 'Library', 'users'], ['scan', 'Scan', 'camera'], ['forms', 'Forms', 'file'], ['outbox', 'Sent', 'upload'], ['settings', 'More', 'settings']]) {
     nav.append(h('a', { href: `#/${id}`, class: cur === id ? 'on' : '' }, icon(ic), h('span', {}, label)));
   }
 }
@@ -122,15 +123,16 @@ let softTimer = null;
 async function route(soft = false) {
   if (!auth.get()) return;
   shell();
-  const [, name = 'home', id] = location.hash.split('/');
-  if (soft && name === 'capture') return; // never re-render the scanner under the user's fingers
+  const [, name = 'home', id, extra] = location.hash.split('/');
+  // never re-render the scanner or a form being filled in under the user's fingers
+  if (soft && (name === 'capture' || (name === 'forms' && (id === 'new' || id === 'edit')))) return;
   const keepScroll = soft ? document.scrollingElement.scrollTop : 0;
   const token = (routeToken = {});
   const box = document.createElement('div');
   renderTarget = box;
-  const views = { home, person, doc, scan: scanPick, capture, outbox, settings, cnic: cnicView };
+  const views = { home, person, doc, scan: scanPick, capture, outbox, settings, cnic: cnicView, forms: formsView };
   let undo = null;
-  try { undo = (await (views[name] || home)(id)) || null; } catch (e) { box.append(h('div', { class: 'banner err' }, e.message)); }
+  try { undo = (await (views[name] || home)(id, extra)) || null; } catch (e) { box.append(h('div', { class: 'banner err' }, e.message)); }
   if (token !== routeToken) { undo?.(); return; } // a newer navigation won
   renderTarget = null;
   cleanup?.(); cleanup = undo;
@@ -526,6 +528,90 @@ async function cnicView(target = '') {
     open();
   })();
   return () => ac.abort();
+}
+
+// ---------------------------------------------------------------- event forms (birth / marriage / death)
+// Same form as on the PC. Saved records go to the office PC (which files the filled pages under the person);
+// printing happens right here on the phone.
+const localList = (key) => { try { return JSON.parse(localStorage.getItem(key) || '[]'); } catch { return []; } };
+function phoneAddresses() {
+  const fromPc = S.state.catalog?.addresses || [];
+  const local = localList('ss.addresses').filter((a) => !fromPc.some((b) => b.label.toLowerCase() === a.label.toLowerCase()));
+  return [...fromPc, ...local];
+}
+function phoneOffice() { try { return { ...(S.state.catalog?.office || {}), ...JSON.parse(localStorage.getItem('ss.office') || '{}') }; } catch { return S.state.catalog?.office || {}; } }
+async function saveAddressPhone(a) {
+  const label = a.label || [a.villageEn || a.villageUr, a.ucEn || a.ucUr, a.districtEn || a.districtUr].filter(Boolean).join(', ');
+  const saved = { ...a, label, id: a.id || `local-${Date.now()}` };
+  localStorage.setItem('ss.addresses', JSON.stringify([...localList('ss.addresses').filter((x) => x.id !== saved.id && x.label !== label), saved]));
+  await S.queue({ kind: 'address', title: `Address “${label}”`, meta: { op: 'address', address: { ...a, label, id: typeof a.id === 'number' ? a.id : undefined } }, pages: [] });
+  return saved;
+}
+async function printOnPhone(record, papers, title, back) {
+  await store.put('kv', 'formsQueue', { at: Date.now(), record, papers, title });
+  location.href = `forms/print.html?from=${encodeURIComponent(back)}`;
+}
+
+async function formsView(mode = '', arg = '') {
+  if (needCatalog()) return;
+  if (mode === 'new' || mode === 'edit') return formsEdit(mode, arg);
+  if (mode === 'addresses') return formsAddresses();
+  const pending = (await S.outboxAll()).filter((it) => it.kind === 'event' && it.status !== 'done');
+  const events = S.state.catalog.events || [];
+  put(h('div', { class: 'mhead' }, h('h2', {}, 'Event forms')),
+    h('div', { class: 'mpad col' },
+      Object.entries(EVENT_KINDS).map(([k, e]) => h('button', { class: `btn lg block ${e.pending ? '' : 'primary'}`, id: `pnew-${k}`, onclick: () => (e.pending ? toast(`${e.title} forms will be added when the office sends them.`, 'info', 4000) : (location.hash = `#/forms/new/${k}`)) },
+        `${e.title}  ·  `, h('span', { class: 'ulabel', style: { color: 'inherit' } }, e.titleUr))),
+      h('button', { class: 'btn block', onclick: () => { location.hash = '#/forms/addresses'; } }, icon('home'), 'Saved addresses')),
+    h('h3', { class: 'msec' }, 'Recent'),
+    h('div', { class: 'mlist' },
+      pending.map((it) => h('div', { class: 'mrow' }, h('div', { class: 'grow' }, h('b', {}, it.title), h('div', { class: 'small' }, it.status === 'error' ? `⚠ ${it.error || 'Failed'}` : '📨 Waiting for office PC')))),
+      events.map((e) => h('div', { class: 'mrow' }, h('div', { class: 'grow' }, h('b', {}, e.title), h('div', { class: 'small muted' }, `${S.findCol(e.collectionId)?.name || ''} · ${fmt.date(e.createdAt)}`)),
+        h('button', { class: 'btn icon sm', title: 'Print', onclick: () => printOnPhone(e.record, e.papers?.length ? e.papers : EVENT_KINDS[e.kind].papers, e.title, '#/forms') }, icon('printer')),
+        h('button', { class: 'btn icon sm', title: 'Open', onclick: () => { location.hash = `#/forms/edit/${e.id}`; } }, icon('edit')))),
+      !pending.length && !events.length ? h('div', { class: 'empty' }, 'No forms yet.') : null));
+}
+
+async function formsEdit(mode, arg) {
+  const existing = mode === 'edit' ? (S.state.catalog.events || []).find((e) => String(e.id) === String(arg)) : null;
+  const kind = existing?.kind || arg || 'birth';
+  if (kind !== 'birth') { put(h('div', { class: 'empty' }, `${EVENT_KINDS[kind]?.title || kind} forms will be added later.`)); return; }
+  const box = h('div', { class: 'mpad' });
+  put(h('div', { class: 'mhead' }, h('a', { href: '#/forms', class: 'btn ghost icon' }, icon('chevL')), h('h2', {}, existing ? existing.title : 'Birth  ·  پیدائش')), box);
+  birthForm(box, {
+    record: existing?.record, collectionId: existing?.collectionId,
+    addresses: phoneAddresses(), office: phoneOffice(),
+    persons: [...S.state.catalog.collections].sort((a, b) => a.name.localeCompare(b.name)),
+    onSaveAddress: saveAddressPhone,
+    onSaveOffice: (o) => {
+      const before = JSON.stringify(phoneOffice());
+      localStorage.setItem('ss.office', JSON.stringify(o));
+      if (before !== JSON.stringify({ ...phoneOffice() })) S.queue({ kind: 'office', title: 'Office details', meta: { op: 'office', office: o }, pages: [] });
+    },
+    onCancel: () => { location.hash = '#/forms'; },
+    onSubmit: async ({ record, papers, collectionId, personName, print }) => {
+      const title = `Birth – ${record.child.nameEn || record.child.nameUr}`;
+      await S.queue({ kind: 'event', title, meta: { op: 'event', kind: 'birth', eventId: existing?.id || null, record, papers, collectionId, personName }, pages: [] });
+      // send it before leaving the app for the print page (it is small; give up after 10 s, it stays in the outbox)
+      await Promise.race([S.flushOutbox(), new Promise((r) => setTimeout(r, 10000))]);
+      if (print && papers.length) { await printOnPhone(record, papers, title, '#/forms'); return; }
+      toast('Saved — it goes to the office PC', 'success');
+      location.hash = '#/forms';
+    },
+  });
+}
+
+async function formsAddresses() {
+  const list = h('div', { class: 'mlist' });
+  put(h('div', { class: 'mhead' }, h('a', { href: '#/forms', class: 'btn ghost icon' }, icon('chevL')), h('h2', {}, 'Saved addresses')),
+    h('div', { class: 'mpad row' }, h('button', { class: 'btn primary', id: 'pNewAddress', onclick: () => addressDialog(null, async (a) => { await saveAddressPhone(a); route(true); }) }, icon('plus'), 'New address'), urduToggle()),
+    list);
+  const rows = phoneAddresses();
+  if (!rows.length) list.append(h('div', { class: 'empty' }, 'No saved addresses yet.'));
+  for (const a of rows) {
+    list.append(h('div', { class: 'mrow' }, h('div', { class: 'grow' }, h('b', {}, a.label), h('div', { class: 'ulabel' }, [a.villageUr, a.ucUr, a.tehsilUr, a.districtUr].filter(Boolean).join('، '))),
+      h('button', { class: 'btn icon sm', onclick: () => addressDialog(a, async (x) => { await saveAddressPhone({ ...x, id: a.id }); route(true); }) }, icon('edit'))));
+  }
 }
 
 // ---------------------------------------------------------------- outbox
