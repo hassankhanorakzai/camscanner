@@ -1,16 +1,7 @@
-@font-face { font-family: 'SSUrdu'; src: url('fonts/nastaliq-400.woff2') format('woff2'); font-weight: 400; font-display: block; }
-@font-face { font-family: 'SSUrdu'; src: url('fonts/nastaliq-700.woff2') format('woff2'); font-weight: 700; font-display: block; }
+@font-face { font-family: 'JNN'; src: url('fonts/jameel-noori.woff2') format('woff2'); font-display: block; }
 @page { size: A4 portrait; margin: 0; }
 .page { position: relative; width: 210mm; height: 297mm; overflow: hidden; background: #fff; page-break-after: always; break-after: page; }
 .page:last-child { page-break-after: auto; break-after: auto; }
-.page img.bg { position: absolute; left: 0; top: 0; width: 210mm; height: 297mm; }
-.page .f { position: absolute; white-space: nowrap; overflow: hidden; color: #0b1f66; line-height: 1; }
-.page .f.en { font-family: Arial, 'Segoe UI', Roboto, sans-serif; font-weight: 600; }
-.page .f.ur { font-family: 'SSUrdu', 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', serif; direction: rtl; line-height: 1; overflow: visible; }
-.page .f.cell { text-align: center; font-family: Arial, sans-serif; font-weight: 700; }
-.page .f.tick { text-align: center; font-size: 12pt; font-weight: 700; font-family: 'Segoe UI Symbol', 'DejaVu Sans', sans-serif; }
-.page .f.rot { transform: rotate(-90deg); transform-origin: 0 0; text-align: left; }
-
 /* English death certificate (rebuilt as text) */
 .page .cert { position: absolute; inset: 0; padding: 95mm 20mm 20mm; font-family: 'Times New Roman', Times, serif; color: #111; }
 .page .cert h1 { text-align: center; font: 700 22pt 'Arial Narrow', Arial, sans-serif; letter-spacing: .5px; margin: 0 0 12mm; }
@@ -20,3 +11,132 @@
 .page .cert .ws { display: flex; justify-content: space-between; gap: 16mm; font: 10.5pt Calibri, Arial, sans-serif; }
 .page .cert .w p { margin: 5mm 0 0; white-space: nowrap; }
 .page .cert .att { text-align: center; margin-top: 32mm; font: 12pt Calibri, Arial, sans-serif; }
+
+/* ---------------------------------------------------------------- recreated forms (layouts.js) */
+.page .fx { position: absolute; inset: 0; box-sizing: border-box; padding: 4mm 23mm 0 14mm; color: var(--c); font-family: 'JNN', 'Jameel Noori Nastaleeq', serif; font-size: 11.5pt; line-height: 1.45; }
+.fx * { box-sizing: border-box; }
+.fx.marriage { padding: 6mm 11mm 0 11mm; }
+.fx img.logo { display: block; }
+.fx .v { display: inline-block; vertical-align: -1.6mm; block-size: 6.2mm; line-height: 6.2mm; border-bottom: 0.25mm solid var(--c); color: #111; white-space: nowrap; overflow: hidden; padding: 0 1mm; }
+.fx .v.ur { font-family: 'JNN', serif; font-size: 13pt; direction: rtl; text-align: right; line-height: 7mm; }
+.fx .v.en { font-family: Arial, 'Liberation Sans', sans-serif; font-weight: 700; font-size: 10pt; direction: ltr; text-align: left; }
+.fx .v.boxed { border: 0.35mm solid var(--c); block-size: 5.4mm; line-height: 5.4mm; }
+/* header */
+.fx .note { position: absolute; left: 24mm; top: 1mm; font-size: 21pt; font-weight: 700; line-height: 1.3; }
+.fx .issued { direction: ltr; display: flex; justify-content: flex-end; align-items: flex-end; gap: 7mm; height: 7mm; font: 10.5pt Arial, sans-serif; }
+.fx .dbox { display: inline-block; width: 9mm; height: 6mm; border: 0.3mm dotted var(--c); vertical-align: middle; }
+.fx .warn { direction: ltr; text-align: center; font: 700 10.5pt Calibri, Carlito, Arial, sans-serif; text-decoration: underline; margin: 2.5mm 0 0; white-space: nowrap; }
+.fx .head { display: flex; align-items: center; gap: 3mm; height: 27mm; }
+.fx .head .logo { width: 23mm; }
+.fx .ttl { flex: 1; text-align: center; }
+.fx .t1 { font-size: 17.5pt; font-weight: 700; line-height: 1.5; }
+.fx .band { display: inline-block; background: var(--c); color: #fff; padding: 0 3mm 0.8mm; font-size: 11pt; }
+/* numbered rows */
+.fx .row { display: flex; direction: rtl; align-items: center; height: 6.4mm; gap: 1.4mm; white-space: nowrap; }
+.fx .no { flex: none; width: 6mm; font: 700 10.5pt Arial, sans-serif; text-align: center; }
+.fx .lu { flex: 1; min-width: 0; text-align: right; overflow: hidden; }
+.fx .le { flex: none; width: 34mm; margin-right: auto; direction: ltr; text-align: left; font: 700 10.5pt Calibri, Carlito, Arial, sans-serif; overflow: hidden; }
+.fx .sp { flex: none; width: 3mm; }
+.fx .sp-fill { flex: 1; }
+.fx .gap { flex: none; width: 4mm; }
+.fx .cx { flex: 1; min-width: 0; display: flex; direction: rtl; align-items: center; gap: 1.3mm; }
+.fx .cx.half { flex: 1 1 0; }
+.fx .lbl { flex: none; }
+.fx .lbl.sm { font-size: 10.5pt; }
+.fx .bx { display: inline-flex; direction: ltr; flex: none; padding-left: 0.35mm; }
+.fx .bx .c { width: 6mm; height: 5.4mm; border: 0.35mm solid var(--c); margin-left: -0.35mm; text-align: center; font: 700 11pt/5mm Arial, sans-serif; color: #111; }
+.fx .bx .c.dash { color: var(--c); }
+.fx .bx.date .c { width: 5.4mm; }
+.fx .bx.sm .c { width: 5mm; height: 4.8mm; line-height: 4.4mm; font-size: 10pt; }
+.fx .ck { display: inline-block; flex: none; width: 4.4mm; height: 4.4mm; border: 0.35mm solid var(--c); margin: 0 1.2mm; text-align: center; font: 700 10pt/4mm 'DejaVu Sans', 'Segoe UI Symbol', sans-serif; color: #111; }
+.fx .opt { display: inline-flex; align-items: center; flex: none; margin-left: 2.5mm; }
+.fx .opt.en { direction: ltr; margin: 0; font: 700 10pt Calibri, Carlito, Arial, sans-serif; }
+.fx .en-opts { display: inline-flex; direction: ltr; flex: none; gap: 5mm; }
+.fx .en-opts.wide { flex: 1; min-width: 0; justify-content: space-between; padding: 0 1mm; gap: 1mm; }
+.fx .en-opts.wide .opt.en { font-size: 9.5pt; }
+.fx .row.addr .lbl { font-size: 11pt; }
+/* statement, attestation, office */
+.fx .stmt { border: 0.4mm dotted var(--c); padding: 0.5mm 2.5mm 1mm; margin-top: 1.5mm; direction: rtl; text-align: justify; font-size: 11pt; line-height: 7mm; }
+.fx .stmt p { margin: 0; }
+.fx .stmt .l1 { white-space: nowrap; text-align: right; }
+.fx .stmt .sign { text-align: left; }
+.fx .attest { border: 0.5mm solid var(--c); margin-top: 1.5mm; direction: rtl; font-size: 10.5pt; line-height: 1.55; }
+.fx .attest > div { display: flex; align-items: stretch; }
+.fx .a1, .fx .a2 { border-bottom: 0.35mm solid var(--c); }
+.fx .a1 .tag { background: var(--c); color: #fff; padding: 0 3mm; font-size: 13pt; display: flex; align-items: center; }
+.fx .a1 .txt { flex: 1; padding: 0.5mm 2mm; font-weight: 700; }
+.fx .a2 .txt { flex: 1; padding: 0.5mm 2mm; }
+.fx .a2 .seal { width: 36mm; border-right: 0.35mm solid var(--c); display: flex; align-items: flex-end; justify-content: center; }
+.fx .a3 { align-items: center !important; gap: 1.5mm; padding: 0.6mm 2mm; height: 7.4mm; }
+.fx .office { position: relative; border: 0.4mm solid var(--c); outline: 0.4mm solid var(--c); outline-offset: 0.7mm; margin-top: 3mm; height: 33mm; display: flex; direction: rtl; gap: 3mm; padding: 1mm 3mm 1mm; }
+.fx .ocol.ur > .otab { align-self: flex-start; background: var(--c); color: #fff; padding: 0 3mm; font-size: 13pt; line-height: 1.5; }
+.fx .ocol { display: flex; flex-direction: column; justify-content: space-around; }
+.fx .ocol.ur { flex: 1; }
+.fx .ocol.ur > div { display: flex; align-items: center; gap: 1.5mm; }
+.fx .ocol.en { width: 72mm; direction: ltr; font: 700 10pt Arial, sans-serif; justify-content: space-between; }
+.fx .ocol.en > div { white-space: nowrap; height: 5.6mm; line-height: 5.6mm; }
+.fx .ocol.en .v { block-size: 5.2mm; line-height: 5.2mm; vertical-align: -1mm; }
+.fx .ocol.en .crms { height: auto; line-height: 1.2; }
+.fx .ur-opts { direction: rtl; display: flex; font: 400 12pt 'JNN', serif; }
+.fx .crms { text-align: center; font: 700 11pt 'Times New Roman', serif; }
+.fx .crms .bx { margin-bottom: 1mm; }
+/* side note + counterfoil */
+.fx .side-l { position: absolute; left: 3mm; top: 26mm; height: 168mm; width: 8mm; --h: 168mm; }
+.fx .side-l span { position: absolute; left: 0; top: var(--h); width: var(--h); height: 8mm; transform-origin: 0 0; transform: rotate(-90deg); direction: rtl; text-align: center; font-size: 9.5pt; line-height: 8mm; text-decoration: underline; white-space: nowrap; overflow: hidden; }
+.fx.death .side-l { top: 22mm; height: 86mm; --h: 86mm; }
+.fx.death .side-l span { font-size: 8.5pt; }
+.fx .cut { position: absolute; left: 189mm; top: 112mm; bottom: 6mm; border-left: 0.3mm solid var(--c); }
+.fx .photo { position: absolute; left: 191mm; top: 78mm; width: 17mm; height: 30mm; border: 0.4mm dotted var(--c); }
+.fx .foil { position: absolute; top: 112mm; height: 176mm; width: 7mm; writing-mode: vertical-rl; transform: rotate(180deg); display: flex; justify-content: space-between; font: 700 9.5pt Arial, sans-serif; line-height: 7mm; white-space: nowrap; }
+.fx .foil.f1 { left: 192mm; }
+.fx .foil.f2 { left: 200mm; }
+.fx .foil .v { vertical-align: baseline; block-size: 6mm; font-size: 8.5pt; }
+.fx .credit { position: absolute; right: 23mm; bottom: 3.5mm; direction: ltr; font: italic 7pt Arial, sans-serif; }
+.fx.marriage .credit { right: 11mm; font: italic 700 9pt 'Times New Roman', serif; }
+/* death: locked block */
+.fx .locked { position: relative; border: 0.5mm dotted var(--c); margin: 0.8mm 0; padding: 0 1mm 0 3mm; }
+.fx .lock-tag { position: absolute; left: -11.5mm; top: 50%; transform: translateY(-50%); writing-mode: vertical-rl; border: 0.5mm dotted var(--c); border-radius: 3mm; padding: 1.5mm 0.5mm; font-size: 11pt; font-weight: 700; background: #fff; }
+.fx.death .row { height: 6.1mm; }
+/* marriage */
+.fx .oval { margin: 0.8mm auto; width: 50mm; text-align: center; background: var(--c); color: #fff; border-radius: 50%; font-size: 13pt; height: 8mm; line-height: 8.5mm; }
+.fx.marriage .row { height: 5.95mm; }
+.fx.marriage .stmt { line-height: 6.6mm; }
+.fx.marriage .head { height: 24mm; }
+.fx.marriage .oval { height: 6.6mm; line-height: 7mm; margin: 0.5mm auto; }
+.fx.marriage .attest { line-height: 1.4; }
+/* affidavits */
+.page .fx.aff { padding: 13mm 15mm; color: #111; }
+.fx.aff::before { content: ''; position: absolute; inset: 5mm; border: 2.5mm solid var(--c); }
+.fx.aff::after { content: ''; position: absolute; inset: 8.8mm; border: 0.35mm solid var(--c); }
+.fx.aff .v { border-bottom-color: #333; border-bottom-style: solid; }
+.fx .ahead { text-align: center; position: relative; z-index: 1; }
+.fx .ahead .logo { width: 19mm; margin: 0 auto; }
+.fx .atitle { color: var(--c); font-size: 21pt; font-weight: 700; line-height: 1.5; }
+.fx .abody { direction: rtl; text-align: justify; font-size: 11.5pt; line-height: 8mm; position: relative; z-index: 1; }
+.fx .abody.big { font-size: 13pt; line-height: 10mm; }
+.fx .abody p { margin: 0 0 1mm; }
+.fx .abody .line { white-space: nowrap; }
+.fx .abody .item { padding-right: 4mm; }
+.fx .abody .item b { display: inline-block; width: 9mm; }
+.fx .abody .sub { padding-right: 13mm; }
+.fx .abody .center { text-align: center; }
+.fx .abody .pts { font-size: 11pt; line-height: 7mm; padding-right: 10mm; }
+.fx .tab { display: table; margin: 2mm auto 0; background: var(--c); color: #fff; padding: 0 8mm; border-radius: 3mm 3mm 0 0; font-size: 12.5pt; line-height: 1.6; }
+.fx .tab.right { margin-right: 0; }
+.fx .tbl { width: 100%; border-collapse: collapse; direction: rtl; border-top: 1mm solid var(--c); font-size: 11.5pt; }
+.fx .tbl th, .fx .tbl td { border: 0.25mm dashed #444; height: 6.6mm; text-align: right; padding: 0 2mm; line-height: 1.2; white-space: nowrap; overflow: hidden; }
+.fx .tbl th { border-bottom: 0.45mm solid #222; font-weight: 700; }
+.fx .tbl td.en { direction: ltr; text-align: center; font: 600 10pt Arial, sans-serif; }
+.fx.family .tbl th, .fx.family .tbl td { height: 7.6mm; }
+.fx .mohlif { text-align: center; font-weight: 700; margin: 1mm 0; }
+.fx .witness { border: 0.6mm dotted #d4141c; border-radius: 3mm; padding: 1.5mm 3mm; margin-top: 2mm; }
+.fx .witness .line { margin: 2.5mm 0; }
+.fx .wband { background: #111; color: #fff; padding: 0 2mm; font-size: 10.5pt; line-height: 7mm; }
+.fx .verify { display: flex; justify-content: space-between; margin-top: 12mm; padding: 0 10mm; }
+.fx .verify.one { justify-content: center; }
+.fx .verify.one span { border-top: 0.3mm solid #333; padding: 0 20mm; margin-top: 10mm; }
+.fx .verify.two { margin-top: 26mm; text-align: center; }
+.fx .verify.two span { border-top: 0.3mm solid #333; padding: 0 6mm; line-height: 1.5; }
+.fx .wit2 { display: flex; justify-content: space-between; gap: 8mm; }
+.fx .wit2 > div { flex: 1; }
+.fx .wit2 .line { margin: 0; }

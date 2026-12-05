@@ -263,7 +263,7 @@ main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
 @media (max-width: 1150px) { .quick { grid-template-columns: 1fr; } .settings-grid { grid-template-columns: 1fr; } .viewer { grid-template-columns: 1fr 290px; } .editor { grid-template-columns: 1fr 1fr 250px; } }
 
 /* ---------- event forms (birth / marriage / death) ---------- */
-@font-face { font-family: 'SSUrdu'; src: url('../forms/fonts/nastaliq-400.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'SSUrdu'; src: url('../forms/fonts/jameel-noori.woff2') format('woff2'); font-display: swap; }
 .eform { display: flex; flex-direction: column; gap: 14px; max-width: 1050px; }
 .eform .fsec h3 { margin: 0 0 10px; font-size: 15px; }
 .eform details.fsec summary { cursor: pointer; }
