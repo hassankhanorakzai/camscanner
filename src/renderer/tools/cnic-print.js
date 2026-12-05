@@ -763,3 +763,27 @@ window.addEventListener('message', async (e) => {
 });
 if (window.parent !== window) window.parent.postMessage({type: 'smartscan-cnic-ready'}, location.origin);
 
+// Opened as a full page from the SmartScan phone app: back button + scans waiting in IndexedDB
+(function phoneBridge() {
+  const from = new URLSearchParams(location.search).get('from');
+  if (from === null || !/^#\/[\w/-]*$/.test(from)) return;
+  const head = document.querySelector('header');
+  const back = document.createElement('a');
+  back.href = './' + from;
+  back.textContent = '← SmartScan';
+  back.style.cssText = 'display:inline-block;margin-right:12px;padding:6px 12px;border-radius:8px;background:#fff;color:#14532d;font:600 14px system-ui,sans-serif;text-decoration:none;vertical-align:middle';
+  if (head) head.prepend(back); else document.body.prepend(back);
+  if (!('indexedDB' in window)) return;
+  const req = indexedDB.open('smartscan', 1);
+  req.onsuccess = () => {
+    const db = req.result;
+    if (!db.objectStoreNames.contains('kv')) return;
+    const get = db.transaction('kv', 'readonly').objectStore('kv').get('cnicQueue');
+    get.onsuccess = async () => {
+      const q = get.result;
+      db.transaction('kv', 'readwrite').objectStore('kv').delete('cnicQueue');
+      if (q && q.images && q.images.length && Date.now() - q.at < 10 * 60000) await placeScans(q.images);
+    };
+  };
+})();
+

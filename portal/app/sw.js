@@ -1,6 +1,6 @@
 // Offline app shell. API calls (api.php) are never cached here; encrypted data lives in IndexedDB.
-const VERSION = 'smartscan-app-v2';
-const SHELL = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'css/base.css', 'css/phone.css', 'js/main.js', 'js/net.js', 'js/sync.js', 'js/ui.js', 'js/scan/cv.js', 'js/scan/editor.js', 'worker/cv-worker.js', 'vendor/opencv.js', 'cnic.html', 'cnic-print.js'];
+const VERSION = 'smartscan-app-v3';
+const SHELL = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'css/base.css', 'css/phone.css', 'js/main.js', 'js/net.js', 'js/sync.js', 'js/ui.js', 'js/scan/cv.js', 'js/scan/editor.js', 'worker/cv-worker.js', 'vendor/opencv.js', 'cnic.html', 'cnic-print.js', 'icon-512.png', 'icon-maskable-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

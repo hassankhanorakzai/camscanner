@@ -1,14 +1,22 @@
 {
+  "id": "./",
   "name": "SmartScan",
   "short_name": "SmartScan",
   "description": "Scan documents into your office PC from anywhere",
   "start_url": "./#/home",
   "scope": "./",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#f4f6fb",
   "theme_color": "#1d4ed8",
+  "categories": ["productivity", "business"],
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Scan", "url": "./#/scan", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+    { "name": "CNIC Print", "url": "./cnic.html?from=%23%2Fhome", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }
   ]
 }

@@ -1,9 +1,37 @@
 // SmartScan phone web app. Shares ui.js / scan/editor.js / scan/cv.js / cv-worker with the desktop app.
 import { h, icon, fmt, toast, modal, confirmDialog, promptDialog, menu } from './ui.js';
-import { api, auth } from './net.js';
+import { api, auth, store } from './net.js';
 import * as S from './sync.js';
 import { openEditor, defaultParams } from './scan/editor.js';
 import { detect, processPage, processPreview, warmup } from './scan/cv.js';
+
+// ---------------------------------------------------------------- "Install app" prompt (Android: real install; iPhone: instructions)
+let installEvent = null;
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const installSnoozed = () => Date.now() < Number(localStorage.getItem('ss.installSnooze') || 0);
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; showInstallBanner(); });
+window.addEventListener('appinstalled', () => { installEvent = null; document.getElementById('installBanner')?.remove(); localStorage.setItem('ss.installSnooze', String(Date.now() + 3650 * 864e5)); });
+function showInstallBanner() {
+  if (isStandalone() || installSnoozed() || document.getElementById('installBanner')) return;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) && !installEvent;
+  if (!installEvent && !ios) return;
+  const close = () => { banner.remove(); localStorage.setItem('ss.installSnooze', String(Date.now() + 3 * 864e5)); };
+  const banner = h('div', { class: 'install-banner', id: 'installBanner' },
+    h('img', { src: 'icon-192.png', alt: '' }),
+    h('div', { class: 'grow' }, h('b', {}, 'Install SmartScan'),
+      h('div', { class: 'small' }, ios ? 'Tap the Share button ⬆, then “Add to Home Screen”.' : 'Opens like an app from your home screen and works offline.')),
+    ios ? null : h('button', { class: 'btn primary', id: 'installBtn', onclick: async () => {
+      const ev = installEvent; if (!ev) return;
+      ev.prompt();
+      const choice = await ev.userChoice.catch(() => null);
+      installEvent = null;
+      banner.remove();
+      if (choice?.outcome !== 'accepted') localStorage.setItem('ss.installSnooze', String(Date.now() + 3 * 864e5));
+    } }, 'Install'),
+    h('button', { class: 'btn ghost icon sm', title: 'Not now', onclick: close }, icon('x')));
+  document.body.append(banner);
+}
+if (/iPhone|iPad|iPod/.test(navigator.userAgent)) setTimeout(showInstallBanner, 1500);
 
 const $app = document.getElementById('app');
 // append ignoring null/false (conditional content)
@@ -467,34 +495,37 @@ function pendingRow(it) {
 }
 
 // ---------------------------------------------------------------- CNIC print sheet
+// The sheet opens as its own full page (printing from inside a frame prints the wrong page on Android).
+// Scans for it are handed over through IndexedDB ('kv' → 'cnicQueue').
 async function cnicView(target = '') {
-  const frame = h('iframe', { src: 'cnic.html', class: 'mframe', title: 'CNIC print' });
-  const msg = h('div', { class: 'small muted mpad-x' });
-  const back = target.startsWith('d') ? `#/doc/${target.slice(1)}` : target.startsWith('c') ? `#/person/${target.slice(1)}` : '#/settings';
-  put(h('div', { class: 'mhead' }, h('a', { href: back, class: 'btn ghost icon' }, icon('chevL')), h('h2', {}, 'CNIC Print')), msg, frame);
-  let ready = null;
-  const isReady = new Promise((r) => { ready = r; });
-  const onMsg = (e) => {
-    if (e.source !== frame.contentWindow) return;
-    if (e.data?.type === 'smartscan-cnic-ready') ready();
-    if (e.data?.type === 'smartscan-cards-placed') msg.textContent = e.data.placed ? `${e.data.placed} card(s) placed. Tap a card to adjust, then Print.` : 'No empty slot left.';
-  };
-  window.addEventListener('message', onMsg);
-  if (target) {
-    const pages = [];
-    if (target.startsWith('d')) { const d = S.findDoc(target.slice(1)); if (d) d.pages.forEach((p) => pages.push({ p, title: d.title })); }
-    else { const cid = Number(target.slice(1)); for (const d of (S.state.catalog?.documents || []).filter((x) => x.collectionId === cid).sort((a, b) => a.createdAt - b.createdAt)) d.pages.forEach((p) => pages.push({ p, title: d.title })); }
-    (async () => {
-      const images = [];
-      for (let i = 0; i < pages.length; i++) {
-        msg.textContent = `Getting scan ${i + 1} of ${pages.length} from the office PC…`;
-        try { const b = await S.getFile('page', pages[i].p.id, pages[i].p.v); images.push({ bytes: await b.arrayBuffer(), name: `${pages[i].title}.jpg`, type: 'image/jpeg' }); } catch (e) { msg.textContent = e.message; }
-      }
-      await isReady;
-      if (images.length) frame.contentWindow.postMessage({ type: 'smartscan-cards', images }, location.origin);
-    })();
-  }
-  return () => window.removeEventListener('message', onMsg);
+  const from = target ? (target.startsWith('d') ? `#/doc/${target.slice(1)}` : `#/person/${target.slice(1)}`) : '#/settings';
+  const open = () => { location.href = `cnic.html?from=${encodeURIComponent(from)}`; };
+  if (!target) { await store.del('kv', 'cnicQueue').catch(() => {}); open(); return; }
+  const pages = [];
+  if (target.startsWith('d')) { const d = S.findDoc(target.slice(1)); if (d) d.pages.forEach((p) => pages.push({ p, title: d.title })); }
+  else { const cid = Number(target.slice(1)); for (const d of (S.state.catalog?.documents || []).filter((x) => x.collectionId === cid).sort((a, b) => a.createdAt - b.createdAt)) d.pages.forEach((p) => pages.push({ p, title: d.title })); }
+  const bar = h('div', { class: 'progress' }, h('div', { style: { width: '0%' } }));
+  const msg = h('div', { class: 'small muted' }, 'Getting the scans from the office PC…');
+  const ac = new AbortController();
+  put(h('div', { class: 'mhead' }, h('a', { href: from, class: 'btn ghost icon', onclick: () => ac.abort() }, icon('chevL')), h('h2', {}, 'CNIC Print')),
+    h('div', { class: 'mpad col' }, msg, bar,
+      h('button', { class: 'btn block', onclick: () => { ac.abort(); store.del('kv', 'cnicQueue').catch(() => {}).then(open); } }, 'Open an empty sheet instead')));
+  (async () => {
+    const images = [];
+    for (let i = 0; i < pages.length; i++) {
+      if (ac.signal.aborted) return;
+      msg.textContent = `Getting scan ${i + 1} of ${pages.length} from the office PC…`;
+      bar.firstChild.style.width = `${Math.round((i / pages.length) * 100)}%`;
+      try {
+        const blob = await S.getFile('page', pages[i].p.id, pages[i].p.v, { signal: ac.signal, onWait: (ms) => { msg.textContent = waitText(ms); } });
+        images.push({ bytes: await blob.arrayBuffer(), name: `${pages[i].title}.jpg`, type: 'image/jpeg' });
+      } catch (e) { if (ac.signal.aborted) return; msg.textContent = e.message; }
+    }
+    if (ac.signal.aborted) return;
+    await store.put('kv', 'cnicQueue', { at: Date.now(), images });
+    open();
+  })();
+  return () => ac.abort();
 }
 
 // ---------------------------------------------------------------- outbox

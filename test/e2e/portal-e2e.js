@@ -201,6 +201,26 @@ async function startMaria() {
     await shot(phone, 'phone-person-pdf');
     log('phone downloaded the person\'s combined PDF (3 pages)');
 
+    // CNIC printing on the phone: opens as a full page with the person's scans placed
+    await phone.click('button:has-text("Print CNIC")');
+    await phone.waitForURL(/cnic\.html/, { timeout: 60000 });
+    await phone.waitForFunction(() => document.querySelectorAll('.slot.filled').length === 3, null, { timeout: 30000 });
+    assert.ok(await phone.isVisible('header a:has-text("SmartScan")'), 'back button to the app');
+    await shot(phone, 'phone-cnic');
+    await phone.click('header a:has-text("SmartScan")');
+    await phone.waitForSelector('#scanFab');
+    log('phone CNIC print: full-page A4 sheet with the 3 scans, back to the app');
+
+    // "Install app" prompt (Chrome fires beforeinstallprompt on Android; simulated here)
+    await phone.evaluate(() => { localStorage.removeItem('ss.installSnooze'); const e = new Event('beforeinstallprompt'); e.prompt = () => { window.__prompted = true; }; e.userChoice = Promise.resolve({ outcome: 'accepted' }); window.dispatchEvent(e); });
+    await phone.waitForSelector('#installBanner');
+    await shot(phone, 'phone-install-banner');
+    await phone.click('#installBtn');
+    assert.equal(await phone.evaluate(() => window.__prompted), true, 'Install button opens Android install prompt');
+    const cdp = await ctx.newCDPSession(phone);
+    assert.deepEqual((await cdp.send('Page.getInstallabilityErrors')).installabilityErrors, [], 'Chrome sees the app as installable');
+    log('install banner shown; Install opens Android prompt; Chrome reports no installability errors');
+
     // ---- PC shows the phone + activity
     await pc.click('.nav-item[data-nav="dashboard"]');
     await pc.click('.nav-item[data-nav="portal"]');
