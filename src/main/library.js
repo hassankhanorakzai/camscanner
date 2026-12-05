@@ -1207,7 +1207,11 @@ class Library {
   }
   static eventTitle(kind, r) {
     const label = { birth: 'Birth', marriage: 'Marriage', death: 'Death' }[kind] || 'Form';
-    const who = kind === 'birth' ? (r.child?.nameEn || r.child?.nameUr) : (r.person?.nameEn || r.person?.nameUr || r.applicant?.nameEn);
+    const n = (p) => p?.nameEn || p?.nameUr || '';
+    const who = kind === 'birth' ? n(r.child)
+      : kind === 'death' ? n(r.deceased)
+        : kind === 'marriage' ? [n(r.groom), n(r.bride)].filter(Boolean).join(' & ')
+          : n(r.applicant);
     return `${label} – ${who || 'record'}`.slice(0, 150);
   }
 

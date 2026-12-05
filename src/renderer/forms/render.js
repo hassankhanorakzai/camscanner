@@ -32,6 +32,12 @@ export function renderPage(key, record) {
   const tpl = TEMPLATES[key];
   const page = el('page', {});
   page.dataset.paper = key;
+  if (tpl.html) { // papers rebuilt as clean text (no background picture)
+    const body = document.createElement('div');
+    body.innerHTML = tpl.html(record);
+    page.append(body);
+    return page;
+  }
   const bg = document.createElement('img');
   bg.className = 'bg';
   bg.src = new URL(tpl.bg, import.meta.url).href;

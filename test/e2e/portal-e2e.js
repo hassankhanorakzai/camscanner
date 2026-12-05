@@ -251,7 +251,45 @@ async function startMaria() {
     log(`phone birth form saved on the PC: Documents/Gul_Khan/{${fs.readdirSync(gulDir).sort().join(', ')}}`);
     await until(async () => (await pc.evaluate(() => window.smartscan.call('forms:addresses'))).some((a) => a.villageEn === 'Mohallah Jangal Khel'), 60000, 'address from phone on PC');
     log('address saved on the phone is in the PC address book');
+
+    // ---- death form on the phone → print preview (3 papers) + saved on the PC under the deceased
     await phone.click('#back');
+    await phone.waitForSelector('#pnew-death');
+    await phone.click('#pnew-death');
+    await phone.waitForSelector('.eform.ev-death');
+    await phone.fill('[data-path="applicant.nameEn"]', 'Noor Khan');
+    await phone.fill('[data-path="applicant.nameUr"]', 'نور خان');
+    await phone.fill('[data-path="deceased.nameEn"]', 'Akbar Khan');
+    await phone.fill('[data-path="deceased.nameUr"]', 'اکبر خان');
+    await phone.fill('[data-path="deceased.dod"]', '2026-11-02');
+    await shot(phone, 'phone-death-form');
+    await phone.click('#formSubmit');
+    await phone.waitForSelector('.modal-head:has-text("Print which forms")');
+    await phone.click('.modal-foot button:has-text("Print & save")');
+    await phone.waitForURL(/forms\/print\.html/, { timeout: 60000 });
+    await phone.waitForFunction(() => document.querySelectorAll('#pages .page').length === 3, null, { timeout: 30000 });
+    await phone.waitForTimeout(800);
+    await shot(phone, 'phone-death-print');
+    const akbarDir = path.join(BASE, 'SmartScan', 'Users', 'User_001_ali', 'Documents', 'Akbar_Khan');
+    await until(() => fs.existsSync(akbarDir) && fs.readdirSync(akbarDir).filter((f) => f.endsWith('.jpg')).length === 3, 120000, 'death form pages saved on the PC');
+    log('phone: death form → print preview + 3 papers saved on the PC under the deceased');
+
+    // ---- marriage form on the phone (Save only) → 2 papers on the PC under the groom
+    await phone.click('#back');
+    await phone.waitForSelector('#pnew-marriage');
+    await phone.click('#pnew-marriage');
+    await phone.waitForSelector('.eform.ev-marriage');
+    await phone.fill('[data-path="groom.nameEn"]', 'Sajid Khan');
+    await phone.fill('[data-path="groom.nameUr"]', 'ساجد خان');
+    await phone.fill('[data-path="bride.nameUr"]', 'زینب بی بی');
+    await phone.fill('[data-path="nikah.date"]', '2026-11-25');
+    await shot(phone, 'phone-marriage-form');
+    await phone.click('#formSubmit');
+    await phone.waitForSelector('.modal-head:has-text("Print which forms")');
+    await phone.click('.modal-foot button:has-text("Save only")');
+    const sajidDir = path.join(BASE, 'SmartScan', 'Users', 'User_001_ali', 'Documents', 'Sajid_Khan');
+    await until(() => fs.existsSync(sajidDir) && fs.readdirSync(sajidDir).filter((f) => f.endsWith('.jpg')).length === 2, 120000, 'marriage form pages saved on the PC');
+    log('phone: marriage form → 2 papers saved on the PC under the groom');
     await phone.waitForSelector('.mnav');
 
     // ---- PC shows the phone + activity

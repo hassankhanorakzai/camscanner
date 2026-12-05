@@ -1,6 +1,6 @@
 import { h, icon, fmt, toast, confirmDialog } from '../ui.js';
 import { api, navigate, loadSettings, state } from '../core.js';
-import { birthForm, addressDialog, EVENT_KINDS } from '../forms/event-form.js';
+import { FORMS, eventTitle, addressDialog, EVENT_KINDS } from '../forms/event-form.js';
 import { leaveGuard } from '../app.js';
 
 // Event forms: #/forms (home) · #/forms/new/birth · #/forms/edit/<id> · #/forms/addresses
@@ -25,7 +25,7 @@ async function homeScreen(view) {
   async function load() {
     const rows = await api('forms:events', { search: search.value });
     list.innerHTML = '';
-    if (!rows.length) { list.append(h('div', { class: 'empty' }, icon('file'), h('h3', {}, 'No forms yet'), h('p', {}, 'Click Birth to fill the first one.'))); return; }
+    if (!rows.length) { list.append(h('div', { class: 'empty' }, icon('file'), h('h3', {}, 'No forms yet'), h('p', {}, 'Click Birth, Death or Marriage to fill the first one.'))); return; }
     for (const e of rows) {
       list.append(h('div', { class: 'list-item' },
         h('span', { class: 'avatar' }, { birth: 'B', marriage: 'M', death: 'D' }[e.kind] || '?'),
@@ -43,24 +43,26 @@ async function homeScreen(view) {
 async function formScreen(view, mode, arg) {
   const existing = mode === 'edit' ? await api('forms:event', Number(arg)) : null;
   const kind = existing?.kind || arg || 'birth';
-  if (kind !== 'birth') { view.append(h('div', { class: 'banner info' }, `${EVENT_KINDS[kind]?.title || kind} forms will be added when their papers are sent.`)); return null; }
+  if (!FORMS[kind]) { view.append(h('div', { class: 'banner info' }, `Unknown form: ${kind}`)); return null; }
+  const ek = EVENT_KINDS[kind];
+  const heads = { birth: 'پیدائش اندراج', death: 'وفات اندراج', marriage: 'نکاح / شادی اندراج' };
   const [addresses, persons, settings] = await Promise.all([api('forms:addresses'), api('collections:list', {}), state.settings ? Promise.resolve(state.settings) : loadSettings()]);
   view.append(h('div', { class: 'page-head' }, h('button', { class: 'btn ghost icon', onclick: () => navigate('#/forms') }, icon('chevL')),
-    h('div', {}, h('h1', {}, existing ? existing.title : 'Birth registration  ·  ', existing ? null : h('span', { class: 'ulabel', style: { fontSize: '22px' } }, 'پیدائش اندراج')),
-      h('div', { class: 'sub' }, 'Prints the NADRA registration form, Bayan Halfi and family composition — all filled in.'))));
+    h('div', {}, h('h1', { style: { color: ek.color } }, existing ? existing.title : `${ek.title} registration  ·  `, existing ? null : h('span', { class: 'ulabel', style: { fontSize: '22px' } }, heads[kind])),
+      h('div', { class: 'sub' }, `Fill the application form once — prints ${ek.papers.length} papers filled in; anything else stays blank for handwriting.`))));
   let dirty = false;
   view.addEventListener('input', () => { dirty = true; });
   leaveGuard.fn = async () => !dirty || confirmDialog('Leave this form?', 'What you typed will be lost.', { okLabel: 'Leave', danger: true });
-  birthForm(view, {
+  FORMS[kind](view, {
     record: existing?.record, addresses, persons, collectionId: existing?.collectionId,
     office: settings.formsOffice || {},
     onSaveAddress: (a) => api('forms:saveAddress', a),
     onSaveOffice: (o) => { api('settings:set', { formsOffice: o }).then(loadSettings).catch(() => {}); },
     onCancel: () => navigate('#/forms'),
     onSubmit: async ({ record, papers, collectionId, personName, print }) => {
-      if (print && papers.length) api('forms:print', { record, papers, title: `Birth – ${record.child.nameEn || record.child.nameUr}` }).catch((x) => toast(x.message, 'error'));
+      if (print && papers.length) api('forms:print', { record, papers, title: eventTitle(kind, record) }).catch((x) => toast(x.message, 'error'));
       toast('Saving the filled forms under the person…', 'info', 2500);
-      const ev = await api('forms:save', { id: existing?.id, kind: 'birth', record, papers, collectionId, personName });
+      const ev = await api('forms:save', { id: existing?.id, kind, record, papers, collectionId, personName });
       dirty = false; leaveGuard.fn = null;
       toast(`Saved “${ev.title}” under ${ev.collectionName}`, 'success', 4000);
       navigate('#/forms');

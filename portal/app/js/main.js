@@ -4,7 +4,7 @@ import { api, auth, store } from './net.js';
 import * as S from './sync.js';
 import { openEditor, defaultParams } from './scan/editor.js';
 import { detect, processPage, processPreview, warmup } from './scan/cv.js';
-import { birthForm, addressDialog, EVENT_KINDS, urduToggle } from './forms/event-form.js';
+import { FORMS, eventTitle, addressDialog, EVENT_KINDS, urduToggle } from './forms/event-form.js';
 
 // ---------------------------------------------------------------- "Install app" prompt (Android: real install; iPhone: instructions)
 let installEvent = null;
@@ -575,10 +575,11 @@ async function formsView(mode = '', arg = '') {
 async function formsEdit(mode, arg) {
   const existing = mode === 'edit' ? (S.state.catalog.events || []).find((e) => String(e.id) === String(arg)) : null;
   const kind = existing?.kind || arg || 'birth';
-  if (kind !== 'birth') { put(h('div', { class: 'empty' }, `${EVENT_KINDS[kind]?.title || kind} forms will be added later.`)); return; }
+  if (!FORMS[kind]) { put(h('div', { class: 'empty' }, `Unknown form: ${kind}`)); return; }
+  const ek = EVENT_KINDS[kind];
   const box = h('div', { class: 'mpad' });
-  put(h('div', { class: 'mhead' }, h('a', { href: '#/forms', class: 'btn ghost icon' }, icon('chevL')), h('h2', {}, existing ? existing.title : 'Birth  ·  پیدائش')), box);
-  birthForm(box, {
+  put(h('div', { class: 'mhead' }, h('a', { href: '#/forms', class: 'btn ghost icon' }, icon('chevL')), h('h2', { style: { color: ek.color } }, existing ? existing.title : `${ek.title}  ·  ${ek.titleUr}`)), box);
+  FORMS[kind](box, {
     record: existing?.record, collectionId: existing?.collectionId,
     addresses: phoneAddresses(), office: phoneOffice(),
     persons: [...S.state.catalog.collections].sort((a, b) => a.name.localeCompare(b.name)),
@@ -590,8 +591,8 @@ async function formsEdit(mode, arg) {
     },
     onCancel: () => { location.hash = '#/forms'; },
     onSubmit: async ({ record, papers, collectionId, personName, print }) => {
-      const title = `Birth – ${record.child.nameEn || record.child.nameUr}`;
-      await S.queue({ kind: 'event', title, meta: { op: 'event', kind: 'birth', eventId: existing?.id || null, record, papers, collectionId, personName }, pages: [] });
+      const title = eventTitle(kind, record);
+      await S.queue({ kind: 'event', title, meta: { op: 'event', kind, eventId: existing?.id || null, record, papers, collectionId, personName }, pages: [] });
       // send it before leaving the app for the print page (it is small; give up after 10 s, it stays in the outbox)
       await Promise.race([S.flushOutbox(), new Promise((r) => setTimeout(r, 10000))]);
       if (print && papers.length) { await printOnPhone(record, papers, title, '#/forms'); return; }

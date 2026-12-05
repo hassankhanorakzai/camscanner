@@ -300,7 +300,8 @@ async function importAndSave(page, files, { collectionName, title, newCollection
     await shot(page, 'birth-form');
     await page.click('#formSubmit');
     await page.waitForSelector('.modal-head:has-text("Print which forms")');
-    assert.equal(await page.inputValue('.ftable [data-path="nameUr"] >> nth=0'), 'احمد علی', 'Bayan children table auto-filled');
+    assert.equal(await page.locator('.modal input[data-paper]').count(), 3, 'print dialog is tick-boxes only (no extra inputs)');
+    assert.equal(await page.locator('.modal input:not([data-paper])').count(), 0);
     await shot(page, 'birth-print-dialog');
     await page.click('.modal-foot button:has-text("Save only")');
     await page.waitForSelector('.list-item:has-text("Birth – Ahmad Ali")', { timeout: 60000 });
@@ -314,6 +315,61 @@ async function importAndSave(page, files, { collectionName, title, newCollection
     fs.copyFileSync(path.join(birthDir, birthFiles.find((f) => f.endsWith('_Page_02.jpg'))), path.join(SHOTS, 'bayan-filled.jpg'));
     fs.copyFileSync(path.join(birthDir, birthFiles.find((f) => f.endsWith('_Page_03.jpg'))), path.join(SHOTS, 'family-filled.jpg'));
     log(`birth form saved under the person with 3 filled papers (${birthFiles.join(', ')})`);
+
+    // ---- death registration → saved under the deceased with 3 papers (red form, Bayan Halfi, English certificate)
+    const savedUnder = async (dir, n, what) => {
+      for (let i = 0; i < 60 && !(fs.existsSync(dir) && fs.readdirSync(dir).filter((f) => f.endsWith('.jpg')).length === n); i++) await page.waitForTimeout(250);
+      const files = fs.readdirSync(dir).sort();
+      assert.equal(files.filter((f) => f.endsWith('.jpg')).length, n, `${what}: ${files.join(', ')}`);
+      return files.filter((f) => f.endsWith('.jpg'));
+    };
+    await page.click('#new-death');
+    await page.waitForSelector('.eform.ev-death');
+    await page.selectOption('#addrPick', { label: 'Jangal Khel, Kohat' });
+    assert.equal(await page.inputValue('[data-path="address.districtUr"]'), 'کوہاٹ');
+    await page.fill('[data-path="applicant.nameEn"]', 'Zarman Khan');
+    await page.fill('[data-path="applicant.nameUr"]', 'زرمان خان');
+    await page.fill('[data-path="applicant.relationUr"]', 'والد');
+    await page.fill('[data-path="applicant.cnic"]', '1610112345672');
+    await page.fill('[data-path="deceased.nameEn"]', 'Mujahid Khan');
+    await page.fill('[data-path="deceased.nameUr"]', 'مجاہد خان');
+    await page.check('input[name="deceased.gender"][value="m"]');
+    await page.fill('[data-path="deceased.dod"]', '2026-10-18');
+    await page.fill('[data-path="father.nameUr"]', 'زرمان خان');
+    await shot(page, 'death-form');
+    await page.click('#formSubmit');
+    await page.waitForSelector('.modal-head:has-text("Print which forms")');
+    assert.equal(await page.locator('.modal input[data-paper]').count(), 3);
+    await page.click('.modal-foot button:has-text("Save only")');
+    await page.waitForSelector('.list-item:has-text("Death – Mujahid Khan")', { timeout: 60000 });
+    const deathDir = path.join(userRoot, 'Documents', 'Mujahid_Khan');
+    const deathFiles = await savedUnder(deathDir, 3, 'death papers saved under the deceased');
+    deathFiles.forEach((f, i) => fs.copyFileSync(path.join(deathDir, f), path.join(SHOTS, `death-filled-${i + 1}.jpg`)));
+    log('death form saved under the deceased with 3 filled papers');
+
+    // ---- marriage registration → saved under the groom with 2 papers (blue form + affidavit)
+    await page.click('#new-marriage');
+    await page.waitForSelector('.eform.ev-marriage');
+    await page.fill('[data-path="groom.nameEn"]', 'Imran Khan');
+    await page.fill('[data-path="groom.nameUr"]', 'عمران خان');
+    await page.fill('[data-path="groom.cnic"]', '1610111122223');
+    await page.fill('[data-path="groom.fatherUr"]', 'شیر علی');
+    await page.selectOption('#addrPick', { label: 'Jangal Khel, Kohat' });
+    assert.equal(await page.inputValue('[data-path="groom.address.villageUr"]'), 'محلہ جنگل خیل', 'saved address fills the groom address');
+    await page.fill('[data-path="bride.nameEn"]', 'Ayesha Bibi');
+    await page.fill('[data-path="bride.nameUr"]', 'عائشہ بی بی');
+    await page.fill('[data-path="nikah.date"]', '2026-11-20');
+    await page.fill('[data-path="nikah.mehr"]', '50000');
+    await shot(page, 'marriage-form');
+    await page.click('#formSubmit');
+    await page.waitForSelector('.modal-head:has-text("Print which forms")');
+    assert.equal(await page.locator('.modal input[data-paper]').count(), 2);
+    await page.click('.modal-foot button:has-text("Save only")');
+    await page.waitForSelector('.list-item:has-text("Marriage – Imran Khan & Ayesha Bibi")', { timeout: 60000 });
+    const marDir = path.join(userRoot, 'Documents', 'Imran_Khan');
+    const marFiles = await savedUnder(marDir, 2, 'marriage papers saved under the groom');
+    marFiles.forEach((f, i) => fs.copyFileSync(path.join(marDir, f), path.join(SHOTS, `marriage-filled-${i + 1}.jpg`)));
+    log('marriage form saved under the groom with 2 filled papers');
 
     // ---- collections + dashboard screenshots
     await page.click('.nav-item[data-nav="collections"]');

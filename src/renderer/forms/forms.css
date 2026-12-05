@@ -10,3 +10,13 @@
 .page .f.cell { text-align: center; font-family: Arial, sans-serif; font-weight: 700; }
 .page .f.tick { text-align: center; font-size: 12pt; font-weight: 700; font-family: 'Segoe UI Symbol', 'DejaVu Sans', sans-serif; }
 .page .f.rot { transform: rotate(-90deg); transform-origin: 0 0; text-align: left; }
+
+/* English death certificate (rebuilt as text) */
+.page .cert { position: absolute; inset: 0; padding: 95mm 20mm 20mm; font-family: 'Times New Roman', Times, serif; color: #111; }
+.page .cert h1 { text-align: center; font: 700 22pt 'Arial Narrow', Arial, sans-serif; letter-spacing: .5px; margin: 0 0 12mm; }
+.page .cert .body { font-size: 13.5pt; line-height: 1.75; text-align: justify; margin: 0; }
+.page .cert .body b { font-weight: 700; }
+.page .cert .req { font: 700 12pt Calibri, Arial, sans-serif; text-decoration: underline; margin: 6mm 0 10mm; }
+.page .cert .ws { display: flex; justify-content: space-between; gap: 16mm; font: 10.5pt Calibri, Arial, sans-serif; }
+.page .cert .w p { margin: 5mm 0 0; white-space: nowrap; }
+.page .cert .att { text-align: center; margin-top: 32mm; font: 12pt Calibri, Arial, sans-serif; }
